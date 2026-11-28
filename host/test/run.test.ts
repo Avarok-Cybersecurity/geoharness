@@ -30,7 +30,7 @@ describe('geoharness run', () => {
     expect(await readFile(h.output, 'utf8')).toBe(`geo-score=90\nurl=https://${HOST}/\nmarkdown-count=2\n`);
     const summary = await readFile(h.summary, 'utf8');
     expect(summary).toContain('GEO score (live): 90/100');
-    expect(summary).toContain('URL Rewrite rules (geoharness:geo.example.com)');
+    expect(summary).toContain('URL Rewrite entrypoint created with 3 shared rules');
   });
 
   it('stops at the audit gate, deploys nothing, and still writes the summary', async () => {

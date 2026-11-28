@@ -22,8 +22,8 @@ In scope: the action (`action.yml`, `dist/`), the host (`host/`), the core (`cra
 
 - anything that lets an input, a page or a build output execute commands, escape the build output directory or
   read environment variables not declared in `geoharness.toml`;
-- anything that leaks the Cloudflare API token, or makes GeoHarness change zone rules not tagged
-  `geoharness:<host>`;
+- anything that leaks the Cloudflare API token, makes GeoHarness change zone rules not tagged `geoharness:*` or
+  `geoharness:<host>`, or makes a deploy drop another site's host from the shared rules without `zone-remove-hosts`;
 - markdown twins that differ from their pages in a way the equivalence check misses (cloaking).
 
 ## Design

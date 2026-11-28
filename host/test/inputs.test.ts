@@ -85,6 +85,13 @@ describe('inputs', () => {
     expect(read({ INPUT_LIGHTHOUSE: 'false', INPUT_LIGHTHOUSE_MAX_URLS: '' }).lighthouse).toBe(false);
   });
 
+  it('zone-remove-hosts lists hosts to take out of the shared rules; none unless stated, never one of domains', () => {
+    expect(read({}).zoneRemoveHosts).toEqual([]);
+    expect(read({ INPUT_ZONE_REMOVE_HOSTS: 'Old.example.com\n\nretired.example.com\n' }).zoneRemoveHosts).toEqual(['old.example.com', 'retired.example.com']);
+    expect(() => read({ INPUT_ZONE_REMOVE_HOSTS: 'www.example.com' })).toThrow(/"www.example.com" is one of domains/);
+    expect(() => read({ INPUT_ZONE_REMOVE_HOSTS: 'not a host' })).toThrow(/zone-remove-hosts: "not a host" is not a host name/);
+  });
+
   it('rejects bad values', () => {
     expect(() => read({ INPUT_TARGET: 'vercel' })).toThrow(/target must be/);
     expect(() => read({ INPUT_ADAPTER: 'hugo' })).toThrow(/adapter must be/);

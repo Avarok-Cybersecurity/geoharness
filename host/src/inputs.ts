@@ -37,6 +37,11 @@ export interface Inputs {
    * geoharness.toml has [[certificates]]; preflight checks that against the config.
    */
   certificateRenewal: RenewalMode | undefined;
+  /**
+   * Hosts to take out of the zone's shared URL Rewrite rules: sites retired elsewhere. Empty unless stated, because
+   * leaving a host in is the only safe side effect of a deploy; a host is never removed any other way.
+   */
+  zoneRemoveHosts: string[];
   buildId: string;
   stateDir: string;
   /** GITHUB_STEP_SUMMARY and GITHUB_OUTPUT: where the summary and the action outputs are appended. */
@@ -122,6 +127,12 @@ export function readInputs(env: Env): Inputs {
   if (domains.length === 0) problems.push('domains is required (newline-separated host names)');
   for (const d of domains) if (!HOSTNAME.test(d)) problems.push(`domains: "${d}" is not a host name`);
 
+  const zoneRemoveHosts = (raw('zone-remove-hosts') ?? '').split('\n').map((d) => d.trim().toLowerCase()).filter((d) => d !== '');
+  for (const d of zoneRemoveHosts) {
+    if (!HOSTNAME.test(d)) problems.push(`zone-remove-hosts: "${d}" is not a host name`);
+    if (domains.includes(d)) problems.push(`zone-remove-hosts: "${d}" is one of domains; a deploy cannot remove its own host`);
+  }
+
   const lighthouse = bool('lighthouse');
   const lighthouseMaxUrls = integer('lighthouse-max-urls', 1, 100);
   if (lighthouse && lighthouseMaxUrls === undefined) problems.push('lighthouse-max-urls is required when lighthouse is true');
@@ -154,6 +165,6 @@ export function readInputs(env: Env): Inputs {
     target, projectName, domains, lighthouse, lighthouseMaxUrls,
     geoMinScore: geoMinScore ?? 0,
     optimizations: opt.ok ? opt.value : new Set(),
-    deploy, rollbackOnFailure, takeoverDns, certificateRenewal, buildId, stateDir, summaryFile, outputFile,
+    deploy, rollbackOnFailure, takeoverDns, certificateRenewal, zoneRemoveHosts, buildId, stateDir, summaryFile, outputFile,
   };
 }

@@ -28,7 +28,11 @@ export interface CfState {
   refuse: { method: string; path: string }[];
 }
 
-export interface FakeCf { baseUrl: string; state: CfState; requests: RecordedRequest[]; close(): Promise<void> }
+export interface FakeCf {
+  baseUrl: string; state: CfState; requests: RecordedRequest[]; close(): Promise<void>;
+  /** Runs before each request is answered: lets a test play a concurrent deploy that writes between our calls. */
+  beforeRoute: ((method: string, path: string) => void) | undefined;
+}
 
 const ok = (result: unknown, info?: Json): Json => ({ success: true, errors: [], messages: [], result, ...(info === undefined ? {} : { result_info: info }) });
 const fail = (code: number, message: string): Json => ({ success: false, errors: [{ code, message }], messages: [], result: null });
@@ -61,6 +65,8 @@ function route(s: CfState, method: string, path: string, query: URLSearchParams,
       return [200, ok({ id: `rs-${key}`, rules: s.rulesets[key] })];
     }
   }
+  const rule = /^\/zones\/[^/]+\/rulesets\/rs-([^/]+)\/rules(?:\/([^/]+))?$/.exec(path);
+  if (rule !== null) return ruleRoute(s, method, decodeURIComponent(rule[1] ?? ''), rule[2], body);
   if (/^\/zones\/[^/]+\/rulesets$/.test(path)) return [200, ok([])];
   const setting = /^\/zones\/([^/]+)\/settings\/([^/]+)$/.exec(path);
   if (setting !== null) {
@@ -117,6 +123,23 @@ function route(s: CfState, method: string, path: string, query: URLSearchParams,
   return [404, fail(7003, `no route for ${method} ${path}`)];
 }
 
+let ruleSeq = 0;
+/** Per-rule writes (POST appends, PATCH replaces in place, DELETE removes); each answers with the whole ruleset. */
+function ruleRoute(s: CfState, method: string, key: string, id: string | undefined, body: unknown): [number, Json] {
+  const rules = s.rulesets[key];
+  if (rules === undefined) return [404, fail(10003, 'could not find ruleset')];
+  const at = id === undefined ? -1 : rules.findIndex((r) => r.id === id);
+  if (id !== undefined && at < 0) return [404, fail(10003, `could not find rule ${id}`)];
+  const incoming = body as Json | undefined;
+  if (incoming !== undefined && ('id' in incoming || 'version' in incoming)) return [400, fail(20021, 'id and version are read-only')];
+  ruleSeq += 1;
+  if (method === 'POST' && id === undefined) s.rulesets[key] = [...rules, { ...incoming, id: `r-${ruleSeq}`, version: '1', last_updated: 'now' }];
+  else if (method === 'PATCH' && id !== undefined) s.rulesets[key] = rules.map((r, i) => (i === at ? { ...incoming, id, version: String(Number(r.version ?? 0) + 1), last_updated: 'now' } : r));
+  else if (method === 'DELETE' && id !== undefined) s.rulesets[key] = rules.filter((_, i) => i !== at);
+  else return [404, fail(7003, `no route for ${method} rules`)];
+  return [200, ok({ id: `rs-${key}`, rules: s.rulesets[key] })];
+}
+
 function dnsRoute(s: CfState, method: string, zoneId: string, id: string | undefined, query: URLSearchParams, body: unknown): [number, Json] {
   if (method === 'GET' && id === undefined) {
     const name = query.get('name');
@@ -139,12 +162,14 @@ export async function startFakeCf(state: Partial<CfState>): Promise<FakeCf> {
   const s: CfState = { zones: [], dnsRecords: [], rulesets: {}, settings: {}, tiered: {}, bot: {}, workerDomains: [], workerDeployments: {}, pagesProduction: {}, denied: [], refuse: [], ...structuredClone(state) };
   // Cloned: the fake mutates its state, and tests share fixtures such as CF_WITH_VERSION.
   const requests: RecordedRequest[] = [];
+  const fake = { beforeRoute: undefined as FakeCf['beforeRoute'] };
   const server: Server = createServer((req, res) => {
     void (async () => {
       const url = new URL(req.url ?? '/', 'http://x');
       const path = url.pathname.replace(/^\/client\/v4/, '');
       const body = await readBody(req);
       requests.push({ method: req.method ?? 'GET', path: `${path}${url.search}`, body });
+      fake.beforeRoute?.(req.method ?? 'GET', path);
       const [status, payload] = req.headers.authorization === 'Bearer test-token'
         ? route(s, req.method ?? 'GET', path, url.searchParams, body)
         : [400, fail(6003, 'Invalid request headers')];
@@ -154,12 +179,12 @@ export async function startFakeCf(state: Partial<CfState>): Promise<FakeCf> {
   });
   await new Promise<void>((r) => { server.listen(0, '127.0.0.1', r); });
   const { port } = server.address() as AddressInfo;
-  return {
+  return Object.assign(fake, {
     baseUrl: `http://127.0.0.1:${port}/client/v4`,
     state: s,
     requests,
-    close: () => new Promise((r) => { server.close(() => { r(); }); }),
-  };
+    close: () => new Promise<void>((r) => { server.close(() => { r(); }); }),
+  });
 }
 
 export const mutations = (reqs: RecordedRequest[]): RecordedRequest[] => reqs.filter((r) => r.method !== 'GET');

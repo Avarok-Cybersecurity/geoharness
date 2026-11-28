@@ -34,6 +34,16 @@ All notable changes to GeoHarness are documented here. The format follows
 
 ### Changed
 
+- URL Rewrite rules are shared by every GeoHarness site on a zone: 3 per zone (a fourth for a site with file-style
+  pages) instead of 3 per host, described `geoharness:* markdown twin (…)` and guarded by `http.host in {…}`, so
+  matching and rewriting are unchanged for every host. A deploy reads the zone, adds its own hosts and writes only
+  the rules that change, one rule per call (Rulesets API `POST`/`PATCH`/`DELETE …/rules/{id}`, citation
+  `cf-rulesets-api`), never resending other rules. Per-host `geoharness:<host>` rules of earlier versions are folded
+  in on the first run (each kind's first per-host rule rewritten in place, then the covered ones deleted), so no host
+  is unserved between writes and folding adds no rule. Cloudflare has no conditional write, so after writing the run
+  waits 5 s, re-reads and re-merges if a concurrent deploy dropped one of its hosts (3 attempts). The budget
+  preflight counts the shared rules and the peak while migrating. New input `zone-remove-hosts` is the only way a
+  host leaves the shared rules.
 - `extra-optimizations` is required and has no default (it was `all`). Its settings are zone-wide — Bot Fight Mode,
   AI-bot blocking, email obfuscation and Rocket Loader change for every host on the zone, APIs included — so a site
   that left the input out silently changed its neighbours. Workflows that omit it now fail at input validation.

@@ -15,7 +15,7 @@ export function isTagged(description: unknown, tag: string): boolean {
 
 const COMPARED = ['description', 'expression', 'action', 'action_parameters', 'enabled'] as const;
 
-function fingerprint(rule: CfRule): string {
+export function ruleFingerprint(rule: CfRule): string {
   const picked: Record<string, unknown> = {};
   for (const k of COMPARED) picked[k] = rule[k];
   return canonicalJson(picked);
@@ -37,7 +37,7 @@ export function planTaggedRules(existing: CfRule[] | undefined, desired: CfRule[
   const others = current.filter((r) => !owned(r.description));
   const same = ours.length === desired.length && ours.every((r, i) => {
     const d = desired[i];
-    return d !== undefined && fingerprint(r) === fingerprint(d);
+    return d !== undefined && ruleFingerprint(r) === ruleFingerprint(d);
   });
   if (same) return { changed: false, rules: current, added: 0, removed: 0, others };
   return { changed: true, rules: [...others, ...desired], added: desired.length, removed: ours.length, others };

@@ -357,6 +357,11 @@ function readInputs(env) {
   const domains = (raw("domains") ?? "").split("\n").map((d) => d.trim().toLowerCase()).filter((d) => d !== "");
   if (domains.length === 0) problems.push("domains is required (newline-separated host names)");
   for (const d of domains) if (!HOSTNAME.test(d)) problems.push(`domains: "${d}" is not a host name`);
+  const zoneRemoveHosts = (raw("zone-remove-hosts") ?? "").split("\n").map((d) => d.trim().toLowerCase()).filter((d) => d !== "");
+  for (const d of zoneRemoveHosts) {
+    if (!HOSTNAME.test(d)) problems.push(`zone-remove-hosts: "${d}" is not a host name`);
+    if (domains.includes(d)) problems.push(`zone-remove-hosts: "${d}" is one of domains; a deploy cannot remove its own host`);
+  }
   const lighthouse = bool("lighthouse");
   const lighthouseMaxUrls = integer("lighthouse-max-urls", 1, 100);
   if (lighthouse && lighthouseMaxUrls === void 0) problems.push("lighthouse-max-urls is required when lighthouse is true");
@@ -396,6 +401,7 @@ function readInputs(env) {
     rollbackOnFailure,
     takeoverDns,
     certificateRenewal,
+    zoneRemoveHosts,
     buildId,
     stateDir,
     summaryFile,
@@ -2011,36 +2017,99 @@ async function rollBack(ctx, why) {
   }
 }
 
-// host/src/io/cloudflare/rulesets.ts
-var READ_ONLY_RULE_FIELDS = ["version", "last_updated", "categories"];
-function writableRule(rule) {
-  const out = {};
-  for (const [k, v] of Object.entries(rule)) if (!READ_ONLY_RULE_FIELDS.includes(k)) out[k] = v;
-  return out;
+// host/src/lib/shared-rules.ts
+var SHARED_TAG = "geoharness:*";
+var HOST = "[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?";
+var SHARED_EXPR = new RegExp(`^\\(http\\.host in \\{("${HOST}"(?: "${HOST}")*)\\} and (.+)$`, "s");
+var LEGACY_DESC = new RegExp(`^geoharness:(${HOST}) (.+)$`, "s");
+function kindKey(k) {
+  return canonicalJson({ tail: k.tail, path: k.pathExpression });
 }
-async function getEntrypointRules(cf, zoneId, phase) {
-  try {
-    const result = asObject(await cf.call("GET", `/zones/${zoneId}/rulesets/phases/${phase}/entrypoint`), "ruleset");
-    const rules = result.rules === void 0 ? [] : asArray(result.rules, "ruleset.rules");
-    return rules.map((r, i) => asObject(r, `ruleset.rules[${i}]`));
-  } catch (e) {
-    if (e instanceof CloudflareApiError && e.status === 404) return void 0;
-    throw e;
+function legacyPrefix(host) {
+  return `(http.host eq "${host}" and `;
+}
+function kindOfCoreRule(r, host) {
+  const desc = `geoharness:${host} `;
+  const prefix = legacyPrefix(host);
+  if (!r.description.startsWith(desc) || !r.expression.startsWith(prefix)) {
+    throw new Error(`core rewrite rule "${r.description}" is not tagged and guarded for ${host}`);
   }
+  return { label: r.description.slice(desc.length), tail: r.expression.slice(prefix.length), pathExpression: r.pathExpression };
 }
-async function putEntrypointRules(cf, zoneId, phase, rules) {
-  await cf.call("PUT", `/zones/${zoneId}/rulesets/phases/${phase}/entrypoint`, { rules: rules.map(writableRule) });
+function renderShared(kind, hosts) {
+  const set = [...new Set(hosts)].sort();
+  if (set.length === 0) throw new Error(`shared rule "${kind.label}" needs at least one host`);
+  return {
+    description: `${SHARED_TAG} ${kind.label}`,
+    expression: `(http.host in {${set.map((h) => `"${h}"`).join(" ")}} and ${kind.tail}`,
+    action: "rewrite",
+    action_parameters: { uri: { path: { expression: kind.pathExpression } } },
+    enabled: true
+  };
+}
+function ownShapePath(rule) {
+  if (rule.action !== "rewrite" || rule.enabled !== true || !isObject(rule.action_parameters)) return void 0;
+  const params = rule.action_parameters;
+  if (Object.keys(params).length !== 1 || !isObject(params.uri) || Object.keys(params.uri).length !== 1) return void 0;
+  const path = params.uri.path;
+  if (!isObject(path) || Object.keys(path).length !== 1 || typeof path.expression !== "string") return void 0;
+  return path.expression;
+}
+function isSharedDescription(description) {
+  return typeof description === "string" && description.startsWith(`${SHARED_TAG} `);
+}
+function parseShared(rule) {
+  if (!isSharedDescription(rule.description)) return void 0;
+  const id = typeof rule.id === "string" ? rule.id : "?";
+  const m = typeof rule.expression === "string" ? SHARED_EXPR.exec(rule.expression) : null;
+  const pathExpression = ownShapePath(rule);
+  if (m === null || pathExpression === void 0 || typeof rule.id !== "string") {
+    throw new Error(`URL Rewrite rule ${id} ("${String(rule.description)}") carries the ${SHARED_TAG} tag but not the shape GeoHarness writes (an enabled rewrite of the path, guarded by http.host in {...}); it was edited outside GeoHarness. Restore it or delete it, then rerun. Nothing was changed.`);
+  }
+  const hosts = (m[1] ?? "").split(" ").map((h) => h.slice(1, -1));
+  const label = String(rule.description).slice(SHARED_TAG.length + 1);
+  return { id: rule.id, hosts, label, tail: m[2] ?? "", pathExpression };
+}
+function parseLegacy(rule) {
+  const d = typeof rule.description === "string" ? LEGACY_DESC.exec(rule.description) : null;
+  if (d === null || typeof rule.id !== "string" || typeof rule.expression !== "string") return void 0;
+  const host = d[1] ?? "";
+  const prefix = legacyPrefix(host);
+  const pathExpression = ownShapePath(rule);
+  if (!rule.expression.startsWith(prefix) || pathExpression === void 0) return void 0;
+  return { id: rule.id, host, label: d[2] ?? "", tail: rule.expression.slice(prefix.length), pathExpression };
+}
+function coverage(rules) {
+  const out = /* @__PURE__ */ new Map();
+  const add = (k, hosts) => {
+    const key = kindKey(k);
+    const set = out.get(key) ?? /* @__PURE__ */ new Set();
+    for (const h of hosts) set.add(h);
+    out.set(key, set);
+  };
+  for (const r of rules) {
+    const shared = parseShared(r);
+    if (shared !== void 0) {
+      add(shared, shared.hosts);
+      continue;
+    }
+    const legacy = parseLegacy(r);
+    if (legacy !== void 0) add(legacy, [legacy.host]);
+  }
+  return out;
 }
 
 // host/src/lib/rule-budget.ts
 var REWRITE_RULE_LIMITS = { free: 10, pro: 25, business: 50, enterprise: 300 };
-function ruleBudgetProblem(zone, plan, domains) {
+function ruleBudgetProblem(zone, plan) {
   const limit = zone.plan === void 0 ? void 0 : REWRITE_RULE_LIMITS[zone.plan];
-  if (limit === void 0) return void 0;
-  const ours = plan.rules.length - plan.others.length;
-  if (plan.rules.length <= limit) return void 0;
+  if (limit === void 0 || plan.peak <= limit) return void 0;
+  const shared = plan.final.filter((r) => isSharedDescription(r.description)).length;
+  const legacy = plan.final.filter((r) => parseLegacy(r) !== void 0).length;
+  const hosts = new Set([...plan.desired.values()].flatMap((s) => [...s])).size;
   const names2 = plan.others.map((r) => typeof r.description === "string" && r.description !== "" ? r.description : typeof r.id === "string" ? r.id : "?");
-  return `zone ${zone.name} (${zone.plan} plan) allows ${limit} URL Rewrite rules, but this deploy needs ${plan.rules.length}: GeoHarness's ${ours} for ${domains} domains (3 each) plus the zone's ${plan.others.length} other rules (${names2.join(", ")}). Remove rules you no longer need, or list fewer domains (each one gets its own rules), and rerun. Nothing was deployed.`;
+  const during = plan.peak > plan.final.length ? ` (${plan.final.length} once done, ${plan.peak} at once while it migrates)` : "";
+  return `zone ${zone.name} (${zone.plan} plan) allows ${limit} URL Rewrite rules, but this deploy needs ${plan.peak}${during}: GeoHarness's ${shared} shared rules for the zone's ${hosts} hosts, ${legacy} per-host rules of older GeoHarness versions, and the zone's ${plan.others.length} other rules (${names2.join(", ")}). Remove rules you no longer need and rerun. Nothing was deployed.`;
 }
 
 // host/src/lib/tagged-rules.ts
@@ -2053,7 +2122,7 @@ function isTagged(description, tag) {
   return next === "" || !/[a-z0-9.-]/i.test(next);
 }
 var COMPARED = ["description", "expression", "action", "action_parameters", "enabled"];
-function fingerprint(rule) {
+function ruleFingerprint(rule) {
   const picked = {};
   for (const k of COMPARED) picked[k] = rule[k];
   return canonicalJson(picked);
@@ -2068,7 +2137,7 @@ function planTaggedRules(existing, desired, tags) {
   const others = current.filter((r) => !owned(r.description));
   const same = ours.length === desired.length && ours.every((r, i) => {
     const d = desired[i];
-    return d !== void 0 && fingerprint(r) === fingerprint(d);
+    return d !== void 0 && ruleFingerprint(r) === ruleFingerprint(d);
   });
   if (same) return { changed: false, rules: current, added: 0, removed: 0, others };
   return { changed: true, rules: [...others, ...desired], added: desired.length, removed: ours.length, others };
@@ -2100,6 +2169,52 @@ function zstdCompressionRule(hosts, tag) {
     action_parameters: { algorithms: [{ name: "zstd" }, { name: "brotli" }, { name: "gzip" }] },
     enabled: true
   };
+}
+
+// host/src/io/cloudflare/rulesets.ts
+var READ_ONLY_RULE_FIELDS = ["version", "last_updated", "categories"];
+function writableRule(rule) {
+  const out = {};
+  for (const [k, v] of Object.entries(rule)) if (!READ_ONLY_RULE_FIELDS.includes(k)) out[k] = v;
+  return out;
+}
+async function getEntrypointRules(cf, zoneId, phase) {
+  try {
+    const result = asObject(await cf.call("GET", `/zones/${zoneId}/rulesets/phases/${phase}/entrypoint`), "ruleset");
+    const rules = result.rules === void 0 ? [] : asArray(result.rules, "ruleset.rules");
+    return rules.map((r, i) => asObject(r, `ruleset.rules[${i}]`));
+  } catch (e) {
+    if (e instanceof CloudflareApiError && e.status === 404) return void 0;
+    throw e;
+  }
+}
+async function putEntrypointRules(cf, zoneId, phase, rules) {
+  await cf.call("PUT", `/zones/${zoneId}/rulesets/phases/${phase}/entrypoint`, { rules: rules.map(writableRule) });
+}
+async function getEntrypoint(cf, zoneId, phase) {
+  try {
+    const result = asObject(await cf.call("GET", `/zones/${zoneId}/rulesets/phases/${phase}/entrypoint`), "ruleset");
+    if (typeof result.id !== "string") throw new Error(`Cloudflare returned the ${phase} entrypoint without an id`);
+    const rules = result.rules === void 0 ? [] : asArray(result.rules, "ruleset.rules");
+    return { id: result.id, rules: rules.map((r, i) => asObject(r, `ruleset.rules[${i}]`)) };
+  } catch (e) {
+    if (e instanceof CloudflareApiError && e.status === 404) return void 0;
+    throw e;
+  }
+}
+function ruleBody(rule) {
+  const out = writableRule(rule);
+  delete out.id;
+  return out;
+}
+async function postRule(cf, zoneId, rulesetId, rule) {
+  await cf.call("POST", `/zones/${zoneId}/rulesets/${rulesetId}/rules`, ruleBody(rule));
+}
+async function patchRule(cf, zoneId, rulesetId, ruleId, rule) {
+  await cf.call("PATCH", `/zones/${zoneId}/rulesets/${rulesetId}/rules/${ruleId}`, ruleBody(rule));
+}
+async function deleteRule(cf, zoneId, rulesetId, ruleId) {
+  await cf.call("DELETE", `/zones/${zoneId}/rulesets/${rulesetId}/rules/${ruleId}`);
 }
 
 // host/src/io/cloudflare/settings.ts
@@ -2156,26 +2271,163 @@ async function applyOptimizations(ctx, t, enabled) {
   return changes;
 }
 
+// host/src/lib/shared-plan.ts
+function groupOf(groups, kind) {
+  const key = kindKey(kind);
+  const g = groups.get(key) ?? { kind, hosts: /* @__PURE__ */ new Set(), shared: [], legacy: [] };
+  groups.set(key, g);
+  return g;
+}
+function planSharedRules(existing, own, remove) {
+  const current = existing ?? [];
+  const ownSet = new Set(own.hosts);
+  const removed = new Set(remove);
+  const ownKeys = new Set(own.kinds.map(kindKey));
+  const groups = /* @__PURE__ */ new Map();
+  const others = [];
+  const stray = [];
+  const folded = /* @__PURE__ */ new Set();
+  for (const r of current) {
+    const s = parseShared(r);
+    const l = s === void 0 ? parseLegacy(r) : void 0;
+    if (s !== void 0) groupOf(groups, s).shared.push(s);
+    else if (l !== void 0) groupOf(groups, l).legacy.push(l);
+    else if (typeof r.id === "string" && own.hosts.some((h) => isTagged(r.description, ruleTag(h)))) stray.push(r.id);
+    else others.push(r);
+  }
+  for (const k of own.kinds) groupOf(groups, k);
+  for (const [key, g] of groups) {
+    for (const s of g.shared) for (const h of s.hosts) g.hosts.add(h);
+    for (const l of g.legacy) if (!ownSet.has(l.host)) {
+      g.hosts.add(l.host);
+      if (!removed.has(l.host)) folded.add(l.host);
+    }
+    for (const h of own.hosts) {
+      if (ownKeys.has(key)) g.hosts.add(h);
+      else g.hosts.delete(h);
+    }
+    for (const h of removed) g.hosts.delete(h);
+  }
+  const phases = [[], [], [], [], []];
+  for (const g of groups.values()) planGroup(g, phases);
+  for (const id of stray) phases[4]?.push({ op: "delete", id, note: "unrecognised rule tagged for this deploy's host" });
+  const ops = phases.flat();
+  const { final, peak } = simulate(current, ops);
+  const desired = new Map([...groups].map(([k, g]) => [k, g.hosts]));
+  return { ops, final, peak, desired, others, folded: [...folded].filter((h) => !ownSet.has(h)).sort() };
+}
+function planGroup(g, phases) {
+  const [addPatch, coveredDelete, post, dropPatch, rest] = phases;
+  const label = g.kind.label;
+  const hostsOf = (r) => "hosts" in r ? r.hosts : [r.host];
+  const coveredAfter = (r) => hostsOf(r).every((h) => g.hosts.has(h));
+  const list = (hosts) => [...hosts].sort().join(", ");
+  const wanted = g.hosts.size > 0 ? renderShared(g.kind, g.hosts) : void 0;
+  const anchor = wanted === void 0 ? void 0 : g.shared[0] ?? g.legacy.find(coveredAfter) ?? g.legacy[0];
+  if (wanted !== void 0 && anchor === void 0) post.push({ op: "post", rule: wanted, note: `shared ${label}: ${list(g.hosts)}` });
+  if (wanted !== void 0 && anchor !== void 0) {
+    const before = hostsOf(anchor);
+    const from = "host" in anchor ? ` (was ${anchor.host}'s per-host rule)` : "";
+    const unchanged = "hosts" in anchor && ruleFingerprint(wanted) === ruleFingerprint(renderShared(anchor, before));
+    if (!unchanged && coveredAfter(anchor)) addPatch.push({ op: "patch", id: anchor.id, rule: wanted, note: `shared ${label}: ${list(g.hosts)}${from}` });
+    if (!unchanged && !coveredAfter(anchor)) {
+      const union = /* @__PURE__ */ new Set([...before, ...g.hosts]);
+      if (union.size > before.length) addPatch.push({ op: "patch", id: anchor.id, rule: renderShared(g.kind, union), note: `shared ${label}: ${list(union)}${from}` });
+      dropPatch.push({ op: "patch", id: anchor.id, rule: wanted, note: `shared ${label}: ${list(g.hosts)} (without ${list(before.filter((h) => !g.hosts.has(h)))})` });
+    }
+  }
+  for (const r of [...g.shared, ...g.legacy]) {
+    if (r === anchor) continue;
+    const note = "host" in r ? `per-host ${r.label} of ${r.host}` : `duplicate shared ${r.label}`;
+    (wanted !== void 0 && coveredAfter(r) ? coveredDelete : rest).push({ op: "delete", id: r.id, note });
+  }
+}
+function simulate(current, ops) {
+  let rules = [...current];
+  let peak = rules.length;
+  let n = 0;
+  for (const o of ops) {
+    if (o.op === "post") {
+      n += 1;
+      rules = [...rules, { ...o.rule, id: `planned-${n}` }];
+    }
+    if (o.op === "patch") rules = rules.map((r) => r.id === o.id ? { ...o.rule, id: o.id } : r);
+    if (o.op === "delete") rules = rules.filter((r) => r.id !== o.id);
+    peak = Math.max(peak, rules.length);
+  }
+  return { final: rules, peak };
+}
+function coverageGaps(desired, live2) {
+  const gaps = [];
+  for (const [key, hosts] of desired) {
+    const have = live2.get(key) ?? /* @__PURE__ */ new Set();
+    for (const h of hosts) if (!have.has(h)) gaps.push(`${h} (${key})`);
+  }
+  return gaps;
+}
+
+// host/src/stages/zone-rules.ts
+var PHASE = "http_request_transform";
+var ATTEMPTS = 3;
+var SETTLE_MS = 5e3;
+function ownSite(domains, rules) {
+  const perHost = domains.map((h) => rules.filter((r) => r.description.startsWith(`geoharness:${h} `)).map((r) => kindOfCoreRule(r, h)));
+  const kinds = perHost[0] ?? [];
+  const key = (ks) => ks.map(kindKey).join("\n");
+  if (perHost.some((ks) => key(ks) !== key(kinds)) || rules.length !== kinds.length * domains.length) {
+    throw new Error("core rewrite rules differ between hosts; GeoHarness can only share rules of the same kinds");
+  }
+  return { kinds, hosts: [...domains] };
+}
+async function planZoneRules(ctx, zoneId, rules) {
+  const entrypoint = await getEntrypoint(ctx.cf, zoneId, PHASE);
+  const plan = planSharedRules(entrypoint?.rules, ownSite(ctx.inputs.domains, rules), ctx.inputs.zoneRemoveHosts);
+  return { entrypoint, plan };
+}
+async function apply(ctx, zoneId, rulesetId, op) {
+  if (op.op === "post") await postRule(ctx.cf, zoneId, rulesetId, op.rule);
+  if (op.op === "patch") await patchRule(ctx.cf, zoneId, rulesetId, op.id, op.rule);
+  if (op.op === "delete") await deleteRule(ctx.cf, zoneId, rulesetId, op.id);
+}
+function onlyHosts(desired, hosts) {
+  return new Map([...desired].map(([k, set]) => [k, new Set([...set].filter((h) => hosts.includes(h)))]));
+}
+async function writeZoneRules(ctx, zone, rules) {
+  const changes = [];
+  let planned = await planZoneRules(ctx, zone.id, rules);
+  for (let attempt = 1; ; attempt += 1) {
+    const { entrypoint, plan } = planned;
+    if (plan.ops.length === 0) return changes;
+    const problem = ruleBudgetProblem(zone, plan);
+    if (problem !== void 0) throw new Error(problem);
+    if (entrypoint === void 0) {
+      await putEntrypointRules(ctx.cf, zone.id, PHASE, plan.final);
+      changes.push(`URL Rewrite entrypoint created with ${plan.final.length} shared rules`);
+    } else {
+      for (const op of plan.ops) {
+        await apply(ctx, zone.id, entrypoint.id, op);
+        changes.push(`URL Rewrite ${op.op} ${op.op === "post" ? "new rule" : op.id}: ${op.note}`);
+      }
+    }
+    if (plan.folded.length > 0) changes.push(`folded per-host rules of ${plan.folded.join(", ")} into the shared rules`);
+    await ctx.io.clock.sleep(SETTLE_MS);
+    planned = await planZoneRules(ctx, zone.id, rules);
+    const gaps = coverageGaps(onlyHosts(plan.desired, ctx.inputs.domains), coverage(planned.entrypoint?.rules ?? []));
+    if (gaps.length === 0) return changes;
+    if (attempt === ATTEMPTS) {
+      throw new Error(`URL Rewrite rules still miss ${gaps.join(", ")} after ${ATTEMPTS} writes: another deploy keeps rewriting the zone's shared rules. Rerun when it has finished.`);
+    }
+    ctx.io.log.warn(`URL Rewrite rules changed under this deploy (now missing ${gaps.join(", ")}); merging again`);
+  }
+}
+
 // host/src/stages/zone.ts
-function rewriteRuleToCf(r) {
-  return {
-    description: r.description,
-    expression: r.expression,
-    action: "rewrite",
-    action_parameters: { uri: { path: { expression: r.pathExpression } } },
-    enabled: true
-  };
-}
-async function planRewriteRules(ctx, zoneId, rules) {
-  const existing = await getEntrypointRules(ctx.cf, zoneId, "http_request_transform");
-  return { plan: planTaggedRules(existing, rules.map(rewriteRuleToCf), ctx.inputs.domains.map(ruleTag)), existing };
-}
 async function checkRuleBudget(ctx) {
   const access = need(ctx.state, "access", "deploy");
   const processed = need(ctx.state, "processed", "deploy");
   if (access.zone === void 0 || access.negotiation !== "rules") return;
-  const { plan } = await planRewriteRules(ctx, access.zone.id, processed.rewriteRules);
-  const problem = ruleBudgetProblem(access.zone, plan, ctx.inputs.domains.length);
+  const { plan } = await planZoneRules(ctx, access.zone.id, processed.rewriteRules);
+  const problem = ruleBudgetProblem(access.zone, plan);
   if (problem !== void 0) throw new Error(problem);
 }
 async function checkCustomDomains(ctx) {
@@ -2198,12 +2450,7 @@ async function zoneStage(ctx) {
     ctx.io.log.warn("zone stage: no zone access; markdown negotiation is served by the negotiate Worker (100k requests/day, then 429)");
     return;
   }
-  const tags = ctx.inputs.domains.map(ruleTag);
-  const { plan, existing } = await planRewriteRules(ctx, access.zone.id, processed.rewriteRules);
-  if (plan.changed) {
-    await putEntrypointRules(ctx.cf, access.zone.id, "http_request_transform", plan.rules);
-    changes.push(`URL Rewrite rules (${tags.join(", ")}): ${plan.removed} replaced, ${plan.added} written${existing === void 0 ? " (entrypoint created)" : ""}; ${plan.others.length} other rules kept`);
-  }
+  changes.push(...await writeZoneRules(ctx, access.zone, processed.rewriteRules));
   const target = { zoneId: access.zone.id, hosts: ctx.inputs.domains, tag: ruleTag(primaryHost(config)) };
   changes.push(...await applyOptimizations(ctx, target, access.optimizations));
   ctx.io.log.info(changes.length === 0 ? "zone: already configured, no changes" : `zone changes:

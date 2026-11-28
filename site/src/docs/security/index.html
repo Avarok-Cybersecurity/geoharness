@@ -42,7 +42,7 @@
 <h2 id="controls">What protects my site and account?</h2>
 <ul>
 <li><strong>Least privilege:</strong> the token needs only the permission groups of the features you enable, probed before any change.</li>
-<li><strong>Tagged changes only:</strong> zone rules are matched by the <code>geoharness:&lt;host&gt;</code> description prefix and guarded by <code>http.host</code>; other rules are preserved verbatim.</li>
+<li><strong>Tagged changes only:</strong> zone rules are matched by the <code>geoharness:*</code> or <code>geoharness:&lt;host&gt;</code> description prefix and guarded by <code>http.host</code>; they are written one rule at a time, so other rules are never resent and stay verbatim, and another site's host leaves the shared rules only through <code>zone-remove-hosts</code>.</li>
 <li><strong>No shell:</strong> inputs reach the CLI as environment variables; build commands run as argument vectors and shell metacharacters are rejected.</li>
 <li><strong>Secrets stay secret:</strong> the token is passed per process and redacted from streamed logs.</li>
 <li><strong>Declared environment only:</strong> templates read only variables listed in <code>env</code>; anything else is an error, never an empty string.</li>
