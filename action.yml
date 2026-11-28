@@ -74,6 +74,12 @@ inputs:
       host as a Worker Custom Domain, host by host (zero downtime); then remove the host from the old Pages project.
       false: never touch them; do the move by hand. Not needed when no domain has such records.
     required: false
+  zone-remove-hosts:
+    description: >-
+      Newline-separated host names to take out of the zone's shared URL Rewrite rules, for a site retired from
+      another repository or run; never one of domains. Every GeoHarness site on a zone shares one set of rules, and
+      a deploy only ever adds its own hosts to it, so this is the only way a host leaves. Not needed otherwise.
+    required: false
   certificate-renewal:
     description: >-
       Required when geoharness.toml has [[certificates]], an error otherwise; no default. auto: renew a certificate
@@ -127,4 +133,5 @@ runs:
         INPUT_ROLLBACK_ON_FAILURE: ${{ inputs.rollback-on-failure }}
         INPUT_TAKEOVER_DNS: ${{ inputs.takeover-dns }}
         INPUT_CERTIFICATE_RENEWAL: ${{ inputs.certificate-renewal }}
+        INPUT_ZONE_REMOVE_HOSTS: ${{ inputs.zone-remove-hosts }}
         INPUT_RAG: ${{ inputs.rag }}

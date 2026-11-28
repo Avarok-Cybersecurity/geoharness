@@ -43,7 +43,7 @@
 <h2 id="how">How does GeoHarness do it for free?</h2>
 <ul>
 <li><strong>Markdown twins at build time.</strong> Every page gets an <code>index.md</code> beside its <code>index.html</code>, converted from the page's main content with tables and code blocks preserved, plus front matter (title, description, canonical, lastmod, token estimate).</li>
-<li><strong>Three free URL Rewrite rules.</strong> Requests to your host whose <code>Accept</code> header contains <code>text/markdown</code> are rewritten to the twin. The free plan allows ten Transform Rules; GeoHarness uses three, tagged <code>geoharness:&lt;host&gt;</code>, and never touches anyone else's.</li>
+<li><strong>Three free URL Rewrite rules.</strong> Requests to your host whose <code>Accept</code> header contains <code>text/markdown</code> are rewritten to the twin. The free plan allows ten Transform Rules; GeoHarness uses three per zone, tagged <code>geoharness:*</code> and shared by every GeoHarness site on it, and never touches anyone else's.</li>
 <li><strong>Static assets cost nothing.</strong> The site deploys as an assets-only Worker, and static asset requests on Workers are free and unlimited. <code>Vary: Accept</code> keeps caches honest.</li>
 <li><strong>Negotiation, not cloaking.</strong> Browsers and search crawlers get the same HTML; only an explicit <code>Accept</code> header selects markdown, and the audit checks that the twin says what the page says.</li>
 </ul>

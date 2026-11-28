@@ -92,7 +92,7 @@
 <caption>Cloudflare free-plan limits GeoHarness works within</caption>
 <thead><tr><th scope="col">Resource</th><th scope="col">Free plan</th><th scope="col">GeoHarness use</th></tr></thead>
 <tbody>
-<tr><td>Transform Rules (URL Rewrite)</td><td>10 rules per zone, no regex</td><td>3 rules per host, built from <code>concat</code> and <code>wildcard_replace</code></td></tr>
+<tr><td>Transform Rules (URL Rewrite)</td><td>10 rules per zone, no regex</td><td>3 rules per zone, shared by every GeoHarness site on it (a site with file-style pages adds a fourth), built from <code>concat</code> and <code>wildcard_replace</code></td></tr>
 <tr><td>Workers static asset requests</td><td>Free and unlimited</td><td>Every page, twin and file is a static asset</td></tr>
 <tr><td>Workers requests</td><td>100,000 per day</td><td>None, unless the zone is not accessible (fallback below)</td></tr>
 <tr><td><code>_headers</code> rules</td><td>100</td><td>The site's own rules plus GeoHarness's; more is a build error</td></tr>

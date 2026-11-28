@@ -1,0 +1,155 @@
+[
+  {
+    "id": "6ae7582134f74b3582768d409d228a2a",
+    "version": "1",
+    "action": "rewrite",
+    "expression": "(http.host eq \"geo.avarok.net\" and any(http.request.headers[\"accept\"][*] contains \"text/markdown\")) and ends_with(http.request.uri.path, \"/\")",
+    "description": "geoharness:geo.avarok.net markdown twin (directory)",
+    "last_updated": "2026-11-19T19:11:01.318994Z",
+    "ref": "6ae7582134f74b3582768d409d228a2a",
+    "enabled": true,
+    "action_parameters": {
+      "uri": {
+        "path": {
+          "expression": "concat(http.request.uri.path, \"index.md\")"
+        }
+      }
+    }
+  },
+  {
+    "id": "aa8deade8874477492c23227607dcaf7",
+    "version": "1",
+    "action": "rewrite",
+    "expression": "(http.host eq \"geo.avarok.net\" and any(http.request.headers[\"accept\"][*] contains \"text/markdown\")) and not ends_with(http.request.uri.path, \"/\") and http.request.uri.path.extension eq \"\"",
+    "description": "geoharness:geo.avarok.net markdown twin (bare path)",
+    "last_updated": "2026-11-19T19:11:01.318994Z",
+    "ref": "aa8deade8874477492c23227607dcaf7",
+    "enabled": true,
+    "action_parameters": {
+      "uri": {
+        "path": {
+          "expression": "concat(http.request.uri.path, \"/index.md\")"
+        }
+      }
+    }
+  },
+  {
+    "id": "22318c90d5b24220921eece164f89fbb",
+    "version": "1",
+    "action": "rewrite",
+    "expression": "(http.host eq \"geo.avarok.net\" and any(http.request.headers[\"accept\"][*] contains \"text/markdown\")) and http.request.uri.path.extension eq \"html\"",
+    "description": "geoharness:geo.avarok.net markdown twin (.html)",
+    "last_updated": "2026-11-19T19:11:01.318994Z",
+    "ref": "22318c90d5b24220921eece164f89fbb",
+    "enabled": true,
+    "action_parameters": {
+      "uri": {
+        "path": {
+          "expression": "wildcard_replace(http.request.uri.path, \"*.html\", \"${1}.md\")"
+        }
+      }
+    }
+  },
+  {
+    "id": "04b6073fc7124792b922cb20497931da",
+    "version": "1",
+    "action": "rewrite",
+    "expression": "(http.host eq \"avarok.net\" and any(http.request.headers[\"accept\"][*] contains \"text/markdown\")) and ends_with(http.request.uri.path, \"/\")",
+    "description": "geoharness:avarok.net markdown twin (directory)",
+    "last_updated": "2026-11-19T23:45:14.029621Z",
+    "ref": "04b6073fc7124792b922cb20497931da",
+    "enabled": true,
+    "action_parameters": {
+      "uri": {
+        "path": {
+          "expression": "concat(http.request.uri.path, \"index.md\")"
+        }
+      }
+    }
+  },
+  {
+    "id": "77be633b13214b22abd7b4c3135ff6af",
+    "version": "1",
+    "action": "rewrite",
+    "expression": "(http.host eq \"avarok.net\" and any(http.request.headers[\"accept\"][*] contains \"text/markdown\")) and not ends_with(http.request.uri.path, \"/\") and http.request.uri.path.extension eq \"\"",
+    "description": "geoharness:avarok.net markdown twin (bare path)",
+    "last_updated": "2026-11-19T23:45:14.029621Z",
+    "ref": "77be633b13214b22abd7b4c3135ff6af",
+    "enabled": true,
+    "action_parameters": {
+      "uri": {
+        "path": {
+          "expression": "concat(http.request.uri.path, \"/index.md\")"
+        }
+      }
+    }
+  },
+  {
+    "id": "447e7597b8884b06a629abb98fee3532",
+    "version": "1",
+    "action": "rewrite",
+    "expression": "(http.host eq \"avarok.net\" and any(http.request.headers[\"accept\"][*] contains \"text/markdown\")) and http.request.uri.path.extension eq \"html\"",
+    "description": "geoharness:avarok.net markdown twin (.html)",
+    "last_updated": "2026-11-19T23:45:14.029621Z",
+    "ref": "447e7597b8884b06a629abb98fee3532",
+    "enabled": true,
+    "action_parameters": {
+      "uri": {
+        "path": {
+          "expression": "wildcard_replace(http.request.uri.path, \"*.html\", \"${1}.md\")"
+        }
+      }
+    }
+  },
+  {
+    "id": "1a2417a634f243f59afa6823986597a9",
+    "version": "1",
+    "action": "rewrite",
+    "expression": "(http.host eq \"www.avarok.net\" and any(http.request.headers[\"accept\"][*] contains \"text/markdown\")) and ends_with(http.request.uri.path, \"/\")",
+    "description": "geoharness:www.avarok.net markdown twin (directory)",
+    "last_updated": "2026-11-19T23:45:14.029621Z",
+    "ref": "1a2417a634f243f59afa6823986597a9",
+    "enabled": true,
+    "action_parameters": {
+      "uri": {
+        "path": {
+          "expression": "concat(http.request.uri.path, \"index.md\")"
+        }
+      }
+    }
+  },
+  {
+    "id": "3877a43924de4263b2a5c6755ad5e7ec",
+    "version": "1",
+    "action": "rewrite",
+    "expression": "(http.host eq \"www.avarok.net\" and any(http.request.headers[\"accept\"][*] contains \"text/markdown\")) and not ends_with(http.request.uri.path, \"/\") and http.request.uri.path.extension eq \"\"",
+    "description": "geoharness:www.avarok.net markdown twin (bare path)",
+    "last_updated": "2026-11-19T23:45:14.029621Z",
+    "ref": "3877a43924de4263b2a5c6755ad5e7ec",
+    "enabled": true,
+    "action_parameters": {
+      "uri": {
+        "path": {
+          "expression": "concat(http.request.uri.path, \"/index.md\")"
+        }
+      }
+    }
+  },
+  {
+    "id": "0f640cd40e9248efacd377b6b235be07",
+    "version": "1",
+    "action": "rewrite",
+    "expression": "(http.host eq \"www.avarok.net\" and any(http.request.headers[\"accept\"][*] contains \"text/markdown\")) and http.request.uri.path.extension eq \"html\"",
+    "description": "geoharness:www.avarok.net markdown twin (.html)",
+    "last_updated": "2026-11-19T23:45:14.029621Z",
+    "ref": "0f640cd40e9248efacd377b6b235be07",
+    "enabled": true,
+    "action_parameters": {
+      "uri": {
+        "path": {
+          "expression": "wildcard_replace(http.request.uri.path, \"*.html\", \"${1}.md\")"
+        }
+      }
+    }
+  }
+]

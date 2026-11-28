@@ -42,25 +42,27 @@ async function zoneRun(fake: FakeCf, domains: string[] = ['geo.example.com']): P
 describe('zone stage against the recording Cloudflare API', () => {
   const domains = [{ hostname: 'geo.example.com', service: 'geo-site', zone_id: 'zone1' }];
 
-  it('creates the transform entrypoint via PUT when it does not exist', async () => {
+  it('creates the transform entrypoint via PUT when it does not exist, with one shared rule per kind', async () => {
     cf = await startFakeCf({ zones: [ZONE], workerDomains: domains });
     await zoneRun(cf);
     const put = cf.requests.find((r) => r.method === 'PUT' && r.path.endsWith('http_request_transform/entrypoint'));
     expect(put).toBeDefined();
     const rules = cf.state.rulesets['zone1:http_request_transform'] ?? [];
-    expect(rules.map((r) => r.description)).toEqual(['geoharness:geo.example.com dir', 'geoharness:geo.example.com bare', 'geoharness:geo.example.com html']);
+    expect(rules.map((r) => r.description)).toEqual(['geoharness:* dir', 'geoharness:* bare', 'geoharness:* html']);
+    expect(rules[0]?.expression).toBe('(http.host in {"geo.example.com"} and any(http.request.headers["accept"][*] contains "text/markdown") and dir)');
     expect(rules[0]?.action_parameters).toEqual({ uri: { path: { expression: 'concat(http.request.uri.path, "dir")' } } });
   });
 
-  it('preserves rules that are not tagged geoharness:<host>, verbatim and without read-only fields sent back', async () => {
+  it('writes an existing entrypoint one rule at a time, leaving rules it does not own untouched', async () => {
     cf = await startFakeCf({ zones: [ZONE], workerDomains: domains, rulesets: { 'zone1:http_request_transform': [FOREIGN, OTHER_HOST] } });
     await zoneRun(cf);
-    const put = cf.requests.find((r) => r.method === 'PUT' && r.path.endsWith('http_request_transform/entrypoint'));
-    const sent = (put?.body as { rules: Record<string, unknown>[] }).rules;
-    expect(sent[0]).toEqual({ ...FOREIGN, version: undefined, last_updated: undefined });
-    expect(sent[0]).not.toHaveProperty('version');
-    expect(sent[1]?.id).toBe('other-host');
-    expect(sent).toHaveLength(5);
+    const writes = mutations(cf.requests).filter((r) => r.path.includes('/rulesets/rs-zone1:http_request_transform'));
+    expect(writes.map((r) => r.method)).toEqual(['POST', 'POST', 'POST']);
+    expect(writes.every((r) => !('version' in (r.body as object)) && !('id' in (r.body as object)))).toBe(true);
+    expect(cf.requests.some((r) => r.method === 'PUT' && r.path.endsWith('http_request_transform/entrypoint'))).toBe(false);
+    const rules = cf.state.rulesets['zone1:http_request_transform'] ?? [];
+    expect(rules.slice(0, 2)).toEqual([FOREIGN, OTHER_HOST]);
+    expect(rules).toHaveLength(5);
   });
 
   it('is idempotent: a second run makes zero changes', async () => {
@@ -86,14 +88,13 @@ describe('zone stage against the recording Cloudflare API', () => {
     expect(cf.state.settings['zone1:email_obfuscation']).toBe('off');
   });
 
-  it('writes every domain\'s rules, and a second host does not disturb the first host\'s or foreign rules', async () => {
+  it('serves every domain from the same three rules, beside foreign rules', async () => {
     const both = [...domains, { hostname: 'www.example.com', service: 'geo-site', zone_id: 'zone1' }];
     cf = await startFakeCf({ zones: [ZONE], workerDomains: both, rulesets: { 'zone1:http_request_transform': [FOREIGN] } });
     await zoneRun(cf, ['geo.example.com', 'www.example.com']);
     const rules = cf.state.rulesets['zone1:http_request_transform'] ?? [];
-    expect(rules.map((r) => r.description)).toEqual([FOREIGN.description,
-      'geoharness:geo.example.com dir', 'geoharness:geo.example.com bare', 'geoharness:geo.example.com html',
-      'geoharness:www.example.com dir', 'geoharness:www.example.com bare', 'geoharness:www.example.com html']);
+    expect(rules.map((r) => r.description)).toEqual([FOREIGN.description, 'geoharness:* dir', 'geoharness:* bare', 'geoharness:* html']);
+    expect(rules.slice(1).every((r) => String(r.expression).startsWith('(http.host in {"geo.example.com" "www.example.com"} and '))).toBe(true);
     const zstd = cf.state.rulesets['zone1:http_response_compression'] ?? [];
     expect(zstd.map((r) => r.expression)).toEqual(['(http.host in {"geo.example.com" "www.example.com"})']);
     cf.requests.length = 0;

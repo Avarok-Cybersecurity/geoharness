@@ -138,7 +138,7 @@ flowchart LR
   A --> L{Lighthouse<br/>100 x 4, median of 3}
   L -->|below 100| X
   L --> D[deploy<br/>Workers or Pages]
-  D --> Z[zone<br/>3 tagged rewrite rules per domain,<br/>free speed settings]
+  D --> Z[zone<br/>3 rewrite rules shared by every site on the zone,<br/>free speed settings]
   Z --> V{verify<br/>live audit, 8 AI agents}
   V --> I[IndexNow] --> S[summary]
   L -. deploy: false .-> S
@@ -171,6 +171,7 @@ Composite actions do not enforce `required`, so GeoHarness validates every input
 | `deploy` | no | `true` | true deploys, configures the zone, verifies live and pings IndexNow. false is a dry run for pull requests: build, process, GEO audit and Lighthouse only, with no Cloudflare API call. |
 | `rollback-on-failure` | no | — | Required when deploy is true (no default). true: when the post-deploy verification (live GEO audit or the production Lighthouse gate) fails or cannot complete, put production back on the version it served before this deploy (wrangler rollback for workers, the Pages rollback API for pages), then fail. false: fail and leave the new build live. A first deploy has nothing to roll back to and just fails. |
 | `takeover-dns` | no | — | workers target only; no default. When a domain still has its own A, AAAA or CNAME records (e.g. a CNAME to a Pages project), Cloudflare cannot bind it to the Worker (error 100117) and preflight fails before the build, explaining the move. true: after uploading the Worker, GeoHarness deletes those records and at once attaches the host as a Worker Custom Domain, host by host (zero downtime); then remove the host from the old Pages project. false: never touch them; do the move by hand. Not needed when no domain has such records. |
+| `zone-remove-hosts` | no | — | Newline-separated host names to take out of the zone's shared URL Rewrite rules, for a site retired from another repository or run; never one of domains. Every GeoHarness site on a zone shares one set of rules, and a deploy only ever adds its own hosts to it, so this is the only way a host leaves. Not needed otherwise. |
 | `certificate-renewal` | no | — | Required when geoharness.toml has [[certificates]], an error otherwise; no default. auto: renew a certificate whose notAfter is within renewWithinDays (or that is missing, expired or unusable); force: renew every one now. Map a workflow_dispatch boolean input to it (force when set, auto otherwise; see the README). Renewal runs only when deploy is true; a dry run reports "would renew" and ships the live pair. |
 | `rag` | no | `false` | Coming in v1.1 (RAG index export). Not implemented yet; setting it to true fails the run. |
 
@@ -253,17 +254,25 @@ The move, without downtime, per host and back to back (proven on thomaspbraun.co
 
 `rollback-on-failure` rolls back only to an earlier version of this Worker that served one of the domains. On the first run of a move there is none, so a failed verification leaves the new build live and says so: the old Pages production is not something GeoHarness can roll back to.
 
+## Several sites on one zone
+
+Every GeoHarness site on a Cloudflare zone shares one set of URL Rewrite rules, described `geoharness:* markdown twin (…)` and guarded by `http.host in {"a.example.com" "b.example.com"}`, so a zone on the Free plan (10 rules) serves any number of sites with 3 of them. A site whose pages are mostly `x.html` rather than `x/index.html` maps bare paths differently and has its own bare-path rule, a fourth. What a rule matches and rewrites is otherwise exactly what the per-host rules of earlier versions did.
+
+- **Adding.** Each deploy reads the zone's rules, adds its own hosts to the shared set and writes only the rules that change, with Cloudflare's per-rule endpoints (`POST`, `PATCH`, `DELETE …/rulesets/{id}/rules/{rule_id}`); rules of other sites and the zone's own rules are never resent. A host is never removed as a side effect: it leaves only when a run names it in `zone-remove-hosts` (a site retired elsewhere; never one of `domains`).
+- **Migration.** The first run of this version on a zone folds every per-host `geoharness:<host>` rule into the shared set: one per-host rule of each kind is rewritten in place into the shared rule, then the other per-host rules, now covered, are deleted. No host is ever without its rules between two writes, and folding adds no rule. A site that is not redeployed keeps working. A site still pinned to an older version writes its per-host rules back on its next deploy (old versions keep shared rules verbatim); the next deploy of this version folds them again. Pin every site on the zone to this version to stop that.
+- **Concurrent deploys.** Cloudflare's rulesets API has no conditional write (no version or `If-Match` precondition), so two deploys that read the zone at the same moment and both change one shared rule can each write a host set without the other's new host. To catch that, a deploy waits 5 s after its last write, re-reads the zone and checks that every one of its hosts is served; if not, it warns, merges again from the fresh read and writes again (3 attempts, then it fails naming the missing host). What remains racy: a deploy whose check ran before the other deploy's late write finishes unaware, and its host stays unserved until its next deploy (a run still verifying would see its live check `delivery.live_negotiation` fail). Running deploys for one zone one at a time avoids it.
+
 ## Free-tier limits
 
 | Resource | Free plan | GeoHarness use |
 |---|---|---|
-| Transform Rules (URL Rewrite) | 10 per zone, no regex | 3 per domain (`concat`, `wildcard_replace`); checked before deploy against the zone's other rules |
+| Transform Rules (URL Rewrite) | 10 per zone, no regex | 3 per zone, shared by every GeoHarness site on it (`concat`, `wildcard_replace`; a site with file-style pages adds a fourth); checked before deploy against the zone's other rules |
 | Workers static asset requests | Free, unlimited | Every page, twin and file |
 | Workers requests | 100,000/day | None, unless the zone is not accessible |
 | `_headers` rules | 100 | Site's own plus GeoHarness's; more is a build error |
 | Markdown for Agents | Pro and above | Not used; reproduced with twins and rules |
 
-**Fail modes.** Missing permissions fail preflight. Without zone access GeoHarness falls back to a negotiate Worker that runs first; it counts against the 100,000 requests/day of Workers Free and past that Cloudflare answers HTTP 429 (error 1027) until the daily reset; the run warns. A zone whose rules would exceed its plan's URL Rewrite limit fails before deploy, naming the rules it counted. A failed audit or pre-deploy Lighthouse gate stops before deploy, so the live site keeps its previous build. Verify waits up to 5 minutes for the edge to serve the new build; a failed live audit or production Lighthouse gate then rolls back when `rollback-on-failure` is true, and so does a verification that cannot complete (the build never goes live, or a live request still fails after 3 tries 2 s apart). Only rules tagged `geoharness:<host>` are ever changed.
+**Fail modes.** Missing permissions fail preflight. Without zone access GeoHarness falls back to a negotiate Worker that runs first; it counts against the 100,000 requests/day of Workers Free and past that Cloudflare answers HTTP 429 (error 1027) until the daily reset; the run warns. A zone whose rules would exceed its plan's URL Rewrite limit fails before deploy, naming the rules it counted. A failed audit or pre-deploy Lighthouse gate stops before deploy, so the live site keeps its previous build. Verify waits up to 5 minutes for the edge to serve the new build; a failed live audit or production Lighthouse gate then rolls back when `rollback-on-failure` is true, and so does a verification that cannot complete (the build never goes live, or a live request still fails after 3 tries 2 s apart). Only rules tagged `geoharness:*` (shared) or `geoharness:<host>` (older versions) are ever changed, one rule per write.
 
 ## GEO score
 
@@ -330,7 +339,7 @@ The design: GeoHarness already emits the inputs (`ragInputs`: a sidecar of URL/t
 
 - **Pure core.** The WebAssembly core (`wasm32-unknown-unknown`) has no filesystem, network, clock, environment or process access.
 - **Least privilege.** The token needs only the groups of enabled features, probed before any change.
-- **Tagged changes only.** Zone rules are matched by the `geoharness:<host>` prefix and guarded by `http.host`; others are preserved verbatim.
+- **Tagged changes only.** Zone rules are matched by the `geoharness:*` or `geoharness:<host>` prefix and guarded by `http.host`; they are written one rule at a time, so others are never resent and stay verbatim.
 - **No shell.** Inputs are passed as environment variables; build commands run as argv and shell metacharacters are rejected.
 - **Secrets redacted** from streamed logs; templates read only declared `env` names; output paths cannot leave the build directory.
 - **Pinned supply chain.** Actions by commit SHA, tools by exact version, and `dist/` rebuilt byte for byte in CI.
@@ -416,6 +425,7 @@ Accessed dates are when the source was read for GeoHarness.
 | cf-content-signals | Cloudflare, "Content Signals Policy". https://blog.cloudflare.com/content-signals-policy/ (accessed 2026-11-19) | A (spec) | `Content-Signal: search, ai-input, ai-train` in robots.txt and headers. |
 | cf-markdown-for-agents | Cloudflare docs, "Markdown for Agents". https://developers.cloudflare.com/fundamentals/reference/markdown-for-agents/ (accessed 2026-11-19) | A | Plan availability (Pro+), headers (`Vary: Accept`, Content-Signal), 6 MiB limit; GeoHarness reproduces this for free. |
 | cf-transform-rules | Cloudflare docs, Transform Rules availability and URL Rewrite parameters. https://developers.cloudflare.com/rules/transform/ and https://developers.cloudflare.com/rules/transform/url-rewrite/reference/parameters/ (accessed 2026-11-19) | A | 10 free rules, `concat` and `wildcard_replace` on all plans, no regex on Free. |
+| cf-rulesets-api | Cloudflare docs, Rulesets API: endpoints and updating rulesets. https://developers.cloudflare.com/ruleset-engine/rulesets-api/endpoints/ and https://developers.cloudflare.com/ruleset-engine/rulesets-api/update/ (accessed 2026-11-28) | A | `PUT` on an entrypoint replaces the whole rule list; per-rule `POST`, `PATCH` and `DELETE` change one rule. No conditional write (version or `If-Match` precondition) is documented. Why shared rules are written one rule at a time and verified by re-reading. |
 | cf-rules-functions | Cloudflare docs, Rules language functions and header fields. https://developers.cloudflare.com/ruleset-engine/rules-language/functions/ (accessed 2026-11-19) | A | Matching `http.request.headers["accept"]`. |
 | cf-phases | Cloudflare docs, Ruleset Engine phases list. https://developers.cloudflare.com/ruleset-engine/reference/phases-list/ (accessed 2026-11-19) | A | Transform runs before cache. |
 | cf-workers-static-assets | Cloudflare docs, Workers static assets billing, routing, headers. https://developers.cloudflare.com/workers/static-assets/ and https://developers.cloudflare.com/workers/static-assets/headers/ (accessed 2026-11-19) | A | Free unlimited asset requests, `run_worker_first`, `_headers` (100 rules, 2,000 characters a line; one splat per pattern, referenced as `:splat` in header values; a request inherits the headers of every matching rule, a header set twice is joined with a comma, and `! Name` removes what earlier rules added). |
