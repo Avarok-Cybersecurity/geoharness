@@ -60,6 +60,13 @@ All notable changes to GeoHarness are documented here. The format follows
 
 ### Fixed
 
+- The Lighthouse gate could fail a healthy site with NO_NAVSTART. Each run navigated from about:blank to a page
+  sent with `Cross-Origin-Opener-Policy`, which Chrome must commit in a fresh renderer; on a loaded runner that
+  renderer sometimes emitted the page's navigationStart before it joined the trace (3 of 112 runs on
+  ubuntu-latest, 0 of 112 with COOP removed). lhci retries a failed run twice, so this stayed hidden until one
+  run lost all three attempts. Runs now start from the first audited page (lhci `settings.blankPage`), a
+  same-origin HTML page with the same COOP, so the audited navigation stays in the traced renderer.
+
 - The Lighthouse gates audited the sitemap's first `lighthouse-max-urls` entries whatever they were, so a site whose
   own sitemap lists `/llms.txt` failed with `NOT_HTML`. Both gates now audit only pages GeoHarness processed, in
   sitemap order: not text files, not `content.exclude` routes.

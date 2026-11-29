@@ -2664,10 +2664,12 @@ function lighthouseUrls(sitemapXml, pageRoutes, origin, max) {
   return parseSitemap(sitemapXml).map((e) => new URL(e.loc).pathname).filter((path) => pages.has(path)).slice(0, max).map((path) => `${origin}${path}`);
 }
 function lighthouseRc(urls) {
+  const blankPage = urls[0];
+  if (blankPage === void 0) throw new Error("lighthouseRc needs at least one URL to audit");
   const assertion = ["error", { minScore: 1, aggregationMethod: "median-run" }];
   return {
     ci: {
-      collect: { url: urls, numberOfRuns: LIGHTHOUSE_RUNS },
+      collect: { url: urls, numberOfRuns: LIGHTHOUSE_RUNS, settings: { blankPage } },
       assert: { assertions: Object.fromEntries(LIGHTHOUSE_CATEGORIES.map((c) => [`categories:${c}`, assertion])) },
       upload: { target: "temporary-public-storage" }
     }
