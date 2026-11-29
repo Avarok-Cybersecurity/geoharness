@@ -22,10 +22,19 @@ describe('lighthouseUrls', () => {
 describe('lighthouseRc', () => {
   it('collects the given URLs (no static server), 3 runs, median, minScore 1 in all four categories', () => {
     const rc = lighthouseRc(['http://127.0.0.1:1/']) as { ci: { collect: Record<string, unknown>; assert: { assertions: Record<string, unknown> } } };
-    expect(rc.ci.collect).toEqual({ url: ['http://127.0.0.1:1/'], numberOfRuns: 3 });
+    expect(rc.ci.collect).toEqual({ url: ['http://127.0.0.1:1/'], numberOfRuns: 3, settings: { blankPage: 'http://127.0.0.1:1/' } });
     expect(rc.ci.collect).not.toHaveProperty('staticDistDir');
     expect(Object.keys(rc.ci.assert.assertions).sort()).toEqual(LIGHTHOUSE_CATEGORIES.map((c) => `categories:${c}`).sort());
     expect(rc.ci.assert.assertions['categories:seo']).toEqual(['error', { minScore: 1, aggregationMethod: 'median-run' }]);
+  });
+
+  it('starts every run from the first audited page, not about:blank, so a COOP swap happens before the trace', () => {
+    const rc = lighthouseRc(['https://geo.example.com/docs/', 'https://geo.example.com/a/']) as { ci: { collect: { settings: unknown } } };
+    expect(rc.ci.collect.settings).toEqual({ blankPage: 'https://geo.example.com/docs/' });
+  });
+
+  it('refuses an empty URL list rather than inventing a blank page', () => {
+    expect(() => lighthouseRc([])).toThrow(/at least one URL/);
   });
 });
 
