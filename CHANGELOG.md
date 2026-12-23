@@ -67,6 +67,14 @@ All notable changes to GeoHarness are documented here. The format follows
 
 ### Fixed
 
+- Post-deploy verification waits for the new build to be served steadily, not once. While a new Worker version
+  propagates, the edge can answer the same request with the new build and then the previous one: heapdex.avarok.net
+  (run 51402146040) passed the poll at once, and the audit's identical request for `/` two seconds later read the
+  previous build, so `index.live_build` failed and the deploy rolled back (the failure is printed after the live
+  Lighthouse gate, eleven minutes later, but was observed four seconds after deploy). The HTML was already sent with
+  `Cache-Control: public, max-age=0, must-revalidate`. The poll now needs 3 consecutive rounds, 10 s apart, in which
+  every build request serves the build; a stale answer restarts the count, and the 5-minute bound still fails and
+  rolls back a build that never holds.
 - Post-deploy verification no longer reads a cached previous build after its poll said the new one was live. The
   poll fetched `/?geoharness-poll=<id>`: a query string misses the edge cache and reaches the new version at once,
   while `/` itself was still served from cache, so `index.live_build` saw the previous build seconds later and the

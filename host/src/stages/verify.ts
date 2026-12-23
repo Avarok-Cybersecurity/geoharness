@@ -11,7 +11,7 @@ import { observe, waitForBuild } from './live.js';
 import { rollBack } from './rollback.js';
 import { staticAuditInput } from './site-files.js';
 
-export const VERIFY_POLL = { intervalMs: 10_000, timeoutMs: 5 * 60_000 } as const;
+export const VERIFY_POLL = { intervalMs: 10_000, timeoutMs: 5 * 60_000, steadyRounds: 3 } as const;
 
 /** The core's live check plan for this build: what the poll waits on and the audit fetches. */
 function livePlan(ctx: StageContext): LiveRequest[] {
