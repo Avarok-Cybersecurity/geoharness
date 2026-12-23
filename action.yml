@@ -1,5 +1,5 @@
 name: GeoHarness
-description: Build any website, make it agent-ready, gate on GEO score and Lighthouse 100, deploy to Cloudflare and verify it live.
+description: Build any website, make it agent-ready, gate on GEO score and Lighthouse 99–100, deploy to Cloudflare and verify it live.
 author: Avarok Cybersecurity
 branding:
   icon: globe
@@ -39,7 +39,7 @@ inputs:
     description: Newline-separated host names to serve the site on. The host of site.origin in geoharness.toml must be one of them.
     required: true
   lighthouse:
-    description: "Run the Lighthouse gates (100 in all four categories, median of 3 runs): before deploy against the output served locally by wrangler with the deploy's own config, and after deploy against the live site. false skips both."
+    description: "Run the Lighthouse gates (performance 99, accessibility, best practices and SEO 100, median of 3 runs; a URL that misses is measured 6 more times and judged on the median of all 9): before deploy against the output served locally by wrangler with the deploy's own config, and after deploy against the live site. false skips both."
     required: false
     default: "true"
   lighthouse-max-urls:

@@ -1,6 +1,7 @@
 import { unwrap } from '../core/core.js';
 import { describeError } from '../lib/errors.js';
 import { gateFailures } from '../lib/gate.js';
+import { LIGHTHOUSE_RULE } from '../lib/lighthouse-rc.js';
 import { servedCertificateFailures } from './certificates-live.js';
 import { need, type StageContext } from './context.js';
 import { auditedUrls } from './lighthouse.js';
@@ -35,7 +36,7 @@ async function liveLighthouse(ctx: StageContext): Promise<string[]> {
   const config = need(ctx.state, 'config', 'verify');
   const result = await runLighthouse(ctx, await auditedUrls(ctx, config.site.origin), 'live');
   ctx.state.liveLighthouse = { skipped: false, urls: result.urls, links: result.links, failures: result.failures, medians: result.medians };
-  return result.passed ? [] : [`Lighthouse on the live site is below 100 (median of 3 runs):\n    - ${describeFailures(result).replace(/\n {2}- /g, '\n    - ')}`];
+  return result.passed ? [] : [`Lighthouse on the live site is below the gate (${LIGHTHOUSE_RULE}):\n    - ${describeFailures(result).replace(/\n {2}- /g, '\n    - ')}`];
 }
 
 /** Every failure of the live checks; a check that cannot complete (it throws) is a failure, not a crash. */

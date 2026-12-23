@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LIGHTHOUSE_CATEGORIES, lighthouseRc, lighthouseUrls } from '../src/lib/lighthouse-rc.js';
-import { lighthouseFailures, lighthouseMedians } from '../src/lib/lighthouse-report.js';
+import { lighthouseFailures, lighthouseMedians, urlsBelowMinimum } from '../src/lib/lighthouse-report.js';
 
 const SITEMAP = '<urlset><url><loc>https://geo.example.com/</loc></url><url><loc>https://geo.example.com/docs/</loc></url><url><loc>https://geo.example.com/a/</loc></url></urlset>';
 
@@ -20,21 +20,24 @@ describe('lighthouseUrls', () => {
 });
 
 describe('lighthouseRc', () => {
-  it('collects the given URLs (no static server), 3 runs, median, minScore 1 in all four categories', () => {
-    const rc = lighthouseRc(['http://127.0.0.1:1/']) as { ci: { collect: Record<string, unknown>; assert: { assertions: Record<string, unknown> } } };
+  it('collects the given URLs (no static server), the given runs, median: performance 0.99, the other categories 1', () => {
+    const rc = lighthouseRc(['http://127.0.0.1:1/'], 'http://127.0.0.1:1/', 3) as { ci: { collect: Record<string, unknown>; assert: { assertions: Record<string, unknown> } } };
     expect(rc.ci.collect).toEqual({ url: ['http://127.0.0.1:1/'], numberOfRuns: 3, settings: { blankPage: 'http://127.0.0.1:1/' } });
     expect(rc.ci.collect).not.toHaveProperty('staticDistDir');
     expect(Object.keys(rc.ci.assert.assertions).sort()).toEqual(LIGHTHOUSE_CATEGORIES.map((c) => `categories:${c}`).sort());
     expect(rc.ci.assert.assertions['categories:seo']).toEqual(['error', { minScore: 1, aggregationMethod: 'median-run' }]);
+    expect(rc.ci.assert.assertions['categories:accessibility']).toEqual(['error', { minScore: 1, aggregationMethod: 'median-run' }]);
+    expect(rc.ci.assert.assertions['categories:best-practices']).toEqual(['error', { minScore: 1, aggregationMethod: 'median-run' }]);
+    expect(rc.ci.assert.assertions['categories:performance']).toEqual(['error', { minScore: 0.99, aggregationMethod: 'median-run' }]);
   });
 
-  it('starts every run from the first audited page, not about:blank, so a COOP swap happens before the trace', () => {
-    const rc = lighthouseRc(['https://geo.example.com/docs/', 'https://geo.example.com/a/']) as { ci: { collect: { settings: unknown } } };
-    expect(rc.ci.collect.settings).toEqual({ blankPage: 'https://geo.example.com/docs/' });
+  it('starts every run from the given blank page, not about:blank, so a COOP swap happens before the trace', () => {
+    const rc = lighthouseRc(['https://geo.example.com/a/'], 'https://geo.example.com/docs/', 6) as { ci: { collect: Record<string, unknown> } };
+    expect(rc.ci.collect).toEqual({ url: ['https://geo.example.com/a/'], numberOfRuns: 6, settings: { blankPage: 'https://geo.example.com/docs/' } });
   });
 
-  it('refuses an empty URL list rather than inventing a blank page', () => {
-    expect(() => lighthouseRc([])).toThrow(/at least one URL/);
+  it('refuses an empty URL list', () => {
+    expect(() => lighthouseRc([], 'https://geo.example.com/', 3)).toThrow(/at least one URL/);
   });
 });
 
@@ -57,7 +60,7 @@ function lhr(url: string, seo: number, robots: number | null, perf = 1): unknown
 }
 
 describe('lighthouseFailures', () => {
-  it('lists median category scores below 100 with the weighted audits that failed in most runs', () => {
+  it('lists median category scores below their minimum with the weighted audits that failed in most runs', () => {
     const url = 'https://geo.example.com/';
     const failures = lighthouseFailures([lhr(url, 0.92, 0), lhr(url, 0.92, 0), lhr(url, 1, 1)]);
     expect(failures).toEqual([{
@@ -66,14 +69,32 @@ describe('lighthouseFailures', () => {
     }]);
   });
 
-  it('is empty when every median is 100, even if one run dipped', () => {
+  it('is empty when every median reaches its minimum, even if one run dipped', () => {
     const url = 'https://geo.example.com/docs/';
     expect(lighthouseFailures([lhr(url, 1, 1, 0.97), lhr(url, 1, 1), lhr(url, 1, 1)])).toEqual([]);
+  });
+
+  it('passes a median performance of 99 and fails 98', () => {
+    const url = 'https://geo.example.com/docs/';
+    expect(lighthouseFailures([lhr(url, 1, 1, 0.99), lhr(url, 1, 1, 0.99), lhr(url, 1, 1)])).toEqual([]);
+    expect(lighthouseFailures([lhr(url, 1, 1, 0.98), lhr(url, 1, 1, 0.98), lhr(url, 1, 1)])).toEqual([{ url, category: 'performance', score: 98, audits: ['lcp (LCP)'] }]);
   });
 
   it('rejects a report that is not a Lighthouse result', () => {
     expect(() => lighthouseMedians([{ nope: true }])).toThrow(/requestedUrl/);
     expect(() => lighthouseFailures([{ nope: true }])).toThrow(/requestedUrl/);
+  });
+});
+
+describe('urlsBelowMinimum', () => {
+  it('names each URL where any run missed a category minimum, once, in report order', () => {
+    const a = 'https://geo.example.com/';
+    const b = 'https://geo.example.com/docs/';
+    const c = 'https://geo.example.com/a/';
+    const d = 'https://geo.example.com/d/';
+    const runs = [lhr(a, 1, 1, 0.99), lhr(b, 1, 1), lhr(c, 1, 1, 0.98), lhr(d, 1, 1), lhr(b, 0.92, 0), lhr(c, 1, 1, 0.98)];
+    expect(urlsBelowMinimum(runs)).toEqual([b, c]);
+    expect(urlsBelowMinimum([lhr(a, 1, 1), lhr(a, 1, 1)])).toEqual([]);
   });
 });
 

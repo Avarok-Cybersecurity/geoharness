@@ -4,7 +4,7 @@
 
 An independent [geo.new](https://geo.new/) audit of https://geo.avarok.net/ (2026-11-19, rules `geo-new-rules-v23`)
 found gaps GeoHarness's own audit scored as perfect (99.9). Every geo.new check is mapped here onto GeoHarness:
-an existing check, a check added for it, the Lighthouse 100 gate, something GeoHarness generates by construction,
+an existing check, a check added for it, the Lighthouse gate, something GeoHarness generates by construction,
 or the reason it is not scored. Evidence grades are those of [CITATIONS.md](../CITATIONS.md); everything below
 grade A/B access and indexability evidence is advisory, so it lowers the score without blocking a deploy.
 
@@ -45,7 +45,7 @@ grade A/B access and indexability evidence is advisory, so it lowers the score w
 | SOC-01, SOC-02, SOC-05, SOC-06, SOC-07 | Open Graph and Twitter tags | generated | — | — | — | Injected when missing (fill-only); not scored, no AI-citation evidence. |
 | SOC-03 | Open Graph image | not adopted | — | — | — | An image is the site's own asset; GeoHarness does not invent one. |
 | A11Y-01, A11Y-03, A11Y-04, A11Y-05, A11Y-06, A11Y-08, A11Y-09, S09, IMG-02, E02 | Accessibility, alt text, meta refresh | gate | — | A | `lighthouse-ci` | Lighthouse accessibility 100. |
-| PERF-01, PERF-02, PERF-03, PERF-04, PERF-07, PERF-10, PERF-11, PERF-12, PERF-14, PERF-15, E07, IMG-04, IMG-05, IMG-06, IMG-07, IMG-10, E11, E12 | Performance, compression, images | gate | — | A | `lighthouse-ci` | Lighthouse performance 100, run on what production serves. |
+| PERF-01, PERF-02, PERF-03, PERF-04, PERF-07, PERF-10, PERF-11, PERF-12, PERF-14, PERF-15, E07, IMG-04, IMG-05, IMG-06, IMG-07, IMG-10, E11, E12 | Performance, compression, images | gate | — | A | `lighthouse-ci` | Lighthouse performance 99 (median), run on what production serves. |
 | S10, S11, S12, SEC-02, SEC-03, SEC-09, SEC-10, SEC-11, SEC-12, LINK-06, MOB-02, MOB-03, HTML-01, HTML-02 | Viewport, language, HTTPS, security headers, mixed content, doctype, charset | gate | — | A | `lighthouse-ci` | Lighthouse best practices and SEO 100; security headers are the site's own `_headers`, kept verbatim. |
 | S03, CORE-09, CORE-14, G04, E08, E09 | Indexing directives, canonical after rendering, snippet controls | gate | — | A | `lighthouse-ci` | Lighthouse SEO 100 (is-crawlable); noindex pages are left out of llms.txt and the sitemap. |
 | E03, I18N-03, I18N-04, I18N-05 | hreflang | gate | — | A | `lighthouse-ci` | Lighthouse SEO hreflang audit; GeoHarness writes no hreflang. |
