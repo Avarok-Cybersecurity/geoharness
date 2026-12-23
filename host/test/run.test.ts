@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { runAll } from '../src/stages/index.js';
 import { FAKE_INDEXNOW_KEY } from './helpers/fake-core.js';
+import { VERIFY_POLL } from '../src/stages/verify.js';
 import { currentCf, harness, HOST, ZONE, wranglerCalls } from './helpers/harness.js';
 
 describe('geoharness run', () => {
@@ -91,7 +92,8 @@ describe('geoharness run', () => {
     h.w.staleLoads = 2;
     await runAll(h.ctx);
     const waits = h.log.filter((l) => l.startsWith('waiting for build'));
-    expect(waits).toHaveLength(2);
+    // Two rounds see the previous build, then the build must hold for VERIFY_POLL.steadyRounds rounds.
+    expect(waits).toHaveLength(2 + VERIFY_POLL.steadyRounds - 1);
     // It waits on the URL the live check reads, not a cache-busting variant that the edge cache never held.
     expect(waits[0]).toContain(`https://${HOST}/: HTTP 200, build meta previous`);
     expect(h.ctx.state.rollback).toBeUndefined();

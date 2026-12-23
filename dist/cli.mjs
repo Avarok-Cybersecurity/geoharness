@@ -97,32 +97,39 @@ async function getWithRetry(io, url, headers, label) {
 }
 async function waitForBuild(io, o) {
   if (o.requests.length === 0) throw new Error("the live check plan has no request that expects the build meta");
+  if (!Number.isInteger(o.steadyRounds) || o.steadyRounds < 1) throw new Error(`steadyRounds must be a positive integer, got ${o.steadyRounds}`);
   const deadline = io.clock.nowMs() + o.timeoutMs;
+  let steady = 0;
   for (; ; ) {
-    const pending = [];
-    for (const req of o.requests) {
-      try {
-        const r = await io.http.request({
-          method: "GET",
-          url: req.url,
-          headers: { "user-agent": req.userAgent, accept: req.accept },
-          timeoutMs: LIVE_TIMEOUT_MS,
-          redirect: "manual"
-        });
-        const seen = buildMetaContent(r.body);
-        if (r.status !== 200 || seen !== o.buildId) pending.push(`${req.url}: HTTP ${r.status}, build meta ${seen ?? "absent"}`);
-      } catch (e) {
-        pending.push(`${req.url}: ${describeError(e)}`);
-      }
-    }
-    if (pending.length === 0) return;
-    const last = pending.join("; ");
+    const pending = await staleRequests(io, o);
+    steady = pending.length === 0 ? steady + 1 : 0;
+    if (steady >= o.steadyRounds) return;
+    const state = pending.length === 0 ? `served in ${steady} of ${o.steadyRounds} consecutive rounds` : pending.join("; ");
     if (io.clock.nowMs() + o.intervalMs > deadline) {
-      throw new Error(`live site never served build ${o.buildId} within ${o.timeoutMs / 1e3}s (last: ${last})`);
+      throw new Error(`live site never served build ${o.buildId} steadily (${o.steadyRounds} consecutive rounds ${o.intervalMs / 1e3}s apart) within ${o.timeoutMs / 1e3}s (last: ${state})`);
     }
-    io.log.info(`waiting for build ${o.buildId.slice(0, 12)} (${last})`);
+    io.log.info(`waiting for build ${o.buildId.slice(0, 12)} (${state})`);
     await io.clock.sleep(o.intervalMs);
   }
+}
+async function staleRequests(io, o) {
+  const pending = [];
+  for (const req of o.requests) {
+    try {
+      const r = await io.http.request({
+        method: "GET",
+        url: req.url,
+        headers: { "user-agent": req.userAgent, accept: req.accept },
+        timeoutMs: LIVE_TIMEOUT_MS,
+        redirect: "manual"
+      });
+      const seen = buildMetaContent(r.body);
+      if (r.status !== 200 || seen !== o.buildId) pending.push(`${req.url}: HTTP ${r.status}, build meta ${seen ?? "absent"}`);
+    } catch (e) {
+      pending.push(`${req.url}: ${describeError(e)}`);
+    }
+  }
+  return pending;
 }
 
 // host/src/cli-audit.ts
@@ -3316,7 +3323,7 @@ async function servedCertificateFailures(ctx) {
 }
 
 // host/src/stages/verify.ts
-var VERIFY_POLL = { intervalMs: 1e4, timeoutMs: 5 * 6e4 };
+var VERIFY_POLL = { intervalMs: 1e4, timeoutMs: 5 * 6e4, steadyRounds: 3 };
 function livePlan(ctx) {
   const config = need(ctx.state, "config", "verify");
   const processed = need(ctx.state, "processed", "verify");

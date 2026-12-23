@@ -47,38 +47,55 @@ export async function getWithRetry(io: HostIO, url: string, headers: Record<stri
   }
 }
 
-export interface PollOptions { requests: readonly LiveRequest[]; buildId: string; intervalMs: number; timeoutMs: number }
+export interface PollOptions {
+  requests: readonly LiveRequest[];
+  buildId: string;
+  intervalMs: number;
+  timeoutMs: number;
+  /** Consecutive rounds, `intervalMs` apart, in which every request must serve the build. */
+  steadyRounds: number;
+}
 
 /**
- * Waits until every planned request that expects the build meta serves the deployed build, within a bounded time.
- * It sends those requests exactly as `observe` will (same URL, user agent and Accept, redirects not followed), so
- * it waits on the copy the check reads. A cache-busting query string would not: it misses the edge cache and
- * reaches the new version at once while the page's own URL is still served from cache (runs 51367678543 and
- * 51370725763 polled fresh, then read the previous build two to seven seconds after deploy and rolled back).
+ * Waits until every planned request that expects the build meta serves the deployed build in `steadyRounds`
+ * consecutive rounds, within a bounded time. It sends those requests exactly as `observe` will (same URL, user agent
+ * and Accept, redirects not followed), so it waits on the copy the check reads. One fresh answer is not enough:
+ * while a new version propagates, the edge answers the same request with the new build and then the previous one
+ * (heapdex run 51402146040: the poll saw the new build at once, and the audit's identical request for `/` two
+ * seconds later got the previous one, so the deploy rolled back).
  */
 export async function waitForBuild(io: HostIO, o: PollOptions): Promise<void> {
   if (o.requests.length === 0) throw new Error('the live check plan has no request that expects the build meta');
+  if (!Number.isInteger(o.steadyRounds) || o.steadyRounds < 1) throw new Error(`steadyRounds must be a positive integer, got ${o.steadyRounds}`);
   const deadline = io.clock.nowMs() + o.timeoutMs;
+  let steady = 0;
   for (;;) {
-    const pending: string[] = [];
-    for (const req of o.requests) {
-      try {
-        const r = await io.http.request({
-          method: 'GET', url: req.url, headers: { 'user-agent': req.userAgent, accept: req.accept },
-          timeoutMs: LIVE_TIMEOUT_MS, redirect: 'manual',
-        });
-        const seen = buildMetaContent(r.body);
-        if (r.status !== 200 || seen !== o.buildId) pending.push(`${req.url}: HTTP ${r.status}, build meta ${seen ?? 'absent'}`);
-      } catch (e) {
-        pending.push(`${req.url}: ${describeError(e)}`);
-      }
-    }
-    if (pending.length === 0) return;
-    const last = pending.join('; ');
+    const pending = await staleRequests(io, o);
+    steady = pending.length === 0 ? steady + 1 : 0;
+    if (steady >= o.steadyRounds) return;
+    const state = pending.length === 0 ? `served in ${steady} of ${o.steadyRounds} consecutive rounds` : pending.join('; ');
     if (io.clock.nowMs() + o.intervalMs > deadline) {
-      throw new Error(`live site never served build ${o.buildId} within ${o.timeoutMs / 1000}s (last: ${last})`);
+      throw new Error(`live site never served build ${o.buildId} steadily (${o.steadyRounds} consecutive rounds ${o.intervalMs / 1000}s apart) within ${o.timeoutMs / 1000}s (last: ${state})`);
     }
-    io.log.info(`waiting for build ${o.buildId.slice(0, 12)} (${last})`);
+    io.log.info(`waiting for build ${o.buildId.slice(0, 12)} (${state})`);
     await io.clock.sleep(o.intervalMs);
   }
+}
+
+/** One round: each build request that did not serve the build, with what it served instead. */
+async function staleRequests(io: HostIO, o: PollOptions): Promise<string[]> {
+  const pending: string[] = [];
+  for (const req of o.requests) {
+    try {
+      const r = await io.http.request({
+        method: 'GET', url: req.url, headers: { 'user-agent': req.userAgent, accept: req.accept },
+        timeoutMs: LIVE_TIMEOUT_MS, redirect: 'manual',
+      });
+      const seen = buildMetaContent(r.body);
+      if (r.status !== 200 || seen !== o.buildId) pending.push(`${req.url}: HTTP ${r.status}, build meta ${seen ?? 'absent'}`);
+    } catch (e) {
+      pending.push(`${req.url}: ${describeError(e)}`);
+    }
+  }
+  return pending;
 }
