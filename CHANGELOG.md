@@ -67,6 +67,13 @@ All notable changes to GeoHarness are documented here. The format follows
 
 ### Fixed
 
+- Post-deploy verification no longer reads a cached previous build after its poll said the new one was live. The
+  poll fetched `/?geoharness-poll=<id>`: a query string misses the edge cache and reaches the new version at once,
+  while `/` itself was still served from cache, so `index.live_build` saw the previous build seconds later and the
+  deploy rolled back (avarok.net run 51367678543, thomaspbraun.com run 51370725763). The poll now sends the live
+  check plan's own build-meta requests (same URL, user agent and Accept, redirects not followed) until every one
+  serves the deployed build, within the same bound (10 s apart, 5 min); a build that never appears still fails and
+  rolls back.
 - The Lighthouse gate could fail a healthy site with NO_NAVSTART. Each run navigated from about:blank to a page
   sent with `Cross-Origin-Opener-Policy`, which Chrome must commit in a fresh renderer; on a loaded runner that
   renderer sometimes emitted the page's navigationStart before it joined the trace (3 of 112 runs on

@@ -96,28 +96,31 @@ async function getWithRetry(io, url, headers, label) {
   }
 }
 async function waitForBuild(io, o) {
+  if (o.requests.length === 0) throw new Error("the live check plan has no request that expects the build meta");
   const deadline = io.clock.nowMs() + o.timeoutMs;
-  let last;
   for (; ; ) {
-    try {
-      const sep = o.url.includes("?") ? "&" : "?";
-      const r = await io.http.request({
-        method: "GET",
-        url: `${o.url}${sep}geoharness-poll=${o.buildId.slice(0, 12)}`,
-        headers: { accept: "text/html" },
-        timeoutMs: LIVE_TIMEOUT_MS,
-        redirect: "follow"
-      });
-      const seen = buildMetaContent(r.body);
-      if (r.status === 200 && seen === o.buildId) return;
-      last = `HTTP ${r.status}, build meta ${seen ?? "absent"}`;
-    } catch (e) {
-      last = e instanceof Error ? e.message : String(e);
+    const pending = [];
+    for (const req of o.requests) {
+      try {
+        const r = await io.http.request({
+          method: "GET",
+          url: req.url,
+          headers: { "user-agent": req.userAgent, accept: req.accept },
+          timeoutMs: LIVE_TIMEOUT_MS,
+          redirect: "manual"
+        });
+        const seen = buildMetaContent(r.body);
+        if (r.status !== 200 || seen !== o.buildId) pending.push(`${req.url}: HTTP ${r.status}, build meta ${seen ?? "absent"}`);
+      } catch (e) {
+        pending.push(`${req.url}: ${describeError(e)}`);
+      }
     }
+    if (pending.length === 0) return;
+    const last = pending.join("; ");
     if (io.clock.nowMs() + o.intervalMs > deadline) {
       throw new Error(`live site never served build ${o.buildId} within ${o.timeoutMs / 1e3}s (last: ${last})`);
     }
-    io.log.info(`waiting for build ${o.buildId.slice(0, 12)} at ${o.url} (${last})`);
+    io.log.info(`waiting for build ${o.buildId.slice(0, 12)} (${last})`);
     await io.clock.sleep(o.intervalMs);
   }
 }
@@ -3314,11 +3317,18 @@ async function servedCertificateFailures(ctx) {
 
 // host/src/stages/verify.ts
 var VERIFY_POLL = { intervalMs: 1e4, timeoutMs: 5 * 6e4 };
-async function liveAudit(ctx) {
+function livePlan(ctx) {
+  const config = need(ctx.state, "config", "verify");
+  const processed = need(ctx.state, "processed", "verify");
+  return unwrap("liveCheckPlan", ctx.core.liveCheckPlan({ config, routes: processed.pages.map((p) => p.route), buildId: ctx.inputs.buildId }));
+}
+function buildRequests(plan, buildId) {
+  return plan.filter((r) => r.expect.bodyIncludes !== void 0 && buildMetaContent(r.expect.bodyIncludes) === buildId);
+}
+async function liveAudit(ctx, plan) {
   const config = need(ctx.state, "config", "verify");
   const processed = need(ctx.state, "processed", "verify");
   const { outputDir } = need(ctx.state, "build", "verify");
-  const plan = unwrap("liveCheckPlan", ctx.core.liveCheckPlan({ config, routes: processed.pages.map((p) => p.route), buildId: ctx.inputs.buildId }));
   const live2 = [];
   for (const req of plan) live2.push(await observe(ctx.io, req));
   const input = await staticAuditInput(ctx.io.fs, { outputDir, config, buildId: ctx.inputs.buildId, pages: processed.pages, excludedRoutes: processed.excludedRoutes });
@@ -3338,17 +3348,18 @@ async function liveLighthouse(ctx) {
   return result.passed ? [] : [`Lighthouse on the live site is below the gate (${LIGHTHOUSE_RULE}):
     - ${describeFailures(result).replace(/\n {2}- /g, "\n    - ")}`];
 }
-async function liveFailures(ctx, url) {
+async function liveFailures(ctx) {
   try {
-    await waitForBuild(ctx.io, { url, buildId: ctx.inputs.buildId, ...VERIFY_POLL });
-    return [...await liveAudit(ctx), ...await servedCertificateFailures(ctx), ...await liveLighthouse(ctx)];
+    const plan = livePlan(ctx);
+    await waitForBuild(ctx.io, { requests: buildRequests(plan, ctx.inputs.buildId), buildId: ctx.inputs.buildId, ...VERIFY_POLL });
+    return [...await liveAudit(ctx, plan), ...await servedCertificateFailures(ctx), ...await liveLighthouse(ctx)];
   } catch (e) {
     return [`verification could not complete: ${describeError(e)}`];
   }
 }
 async function verifyStage(ctx) {
-  const { url } = need(ctx.state, "deploy", "verify");
-  const failures = await liveFailures(ctx, url);
+  need(ctx.state, "deploy", "verify");
+  const failures = await liveFailures(ctx);
   if (failures.length === 0) return;
   const reason = `live verification failed:
 ${failures.map((f) => `  - ${f}`).join("\n")}`;

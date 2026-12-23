@@ -1,6 +1,7 @@
 import { unwrap } from '../core/core.js';
+import type { LiveRequest } from '../core/types-index.js';
 import { describeError } from '../lib/errors.js';
-import { gateFailures } from '../lib/gate.js';
+import { buildMetaContent, gateFailures } from '../lib/gate.js';
 import { LIGHTHOUSE_RULE } from '../lib/lighthouse-rc.js';
 import { servedCertificateFailures } from './certificates-live.js';
 import { need, type StageContext } from './context.js';
@@ -12,12 +13,23 @@ import { staticAuditInput } from './site-files.js';
 
 export const VERIFY_POLL = { intervalMs: 10_000, timeoutMs: 5 * 60_000 } as const;
 
+/** The core's live check plan for this build: what the poll waits on and the audit fetches. */
+function livePlan(ctx: StageContext): LiveRequest[] {
+  const config = need(ctx.state, 'config', 'verify');
+  const processed = need(ctx.state, 'processed', 'verify');
+  return unwrap('liveCheckPlan', ctx.core.liveCheckPlan({ config, routes: processed.pages.map((p) => p.route), buildId: ctx.inputs.buildId }));
+}
+
+/** The plan's requests that expect this build's meta: what `index.live_build` judges. */
+function buildRequests(plan: readonly LiveRequest[], buildId: string): LiveRequest[] {
+  return plan.filter((r) => r.expect.bodyIncludes !== undefined && buildMetaContent(r.expect.bodyIncludes) === buildId);
+}
+
 /** The live GEO audit: the core's plan, fetched, judged by the core. */
-async function liveAudit(ctx: StageContext): Promise<string[]> {
+async function liveAudit(ctx: StageContext, plan: readonly LiveRequest[]): Promise<string[]> {
   const config = need(ctx.state, 'config', 'verify');
   const processed = need(ctx.state, 'processed', 'verify');
   const { outputDir } = need(ctx.state, 'build', 'verify');
-  const plan = unwrap('liveCheckPlan', ctx.core.liveCheckPlan({ config, routes: processed.pages.map((p) => p.route), buildId: ctx.inputs.buildId }));
   const live = [];
   for (const req of plan) live.push(await observe(ctx.io, req));
   const input = await staticAuditInput(ctx.io.fs, { outputDir, config, buildId: ctx.inputs.buildId, pages: processed.pages, excludedRoutes: processed.excludedRoutes });
@@ -40,10 +52,11 @@ async function liveLighthouse(ctx: StageContext): Promise<string[]> {
 }
 
 /** Every failure of the live checks; a check that cannot complete (it throws) is a failure, not a crash. */
-async function liveFailures(ctx: StageContext, url: string): Promise<string[]> {
+async function liveFailures(ctx: StageContext): Promise<string[]> {
   try {
-    await waitForBuild(ctx.io, { url, buildId: ctx.inputs.buildId, ...VERIFY_POLL });
-    return [...await liveAudit(ctx), ...await servedCertificateFailures(ctx), ...await liveLighthouse(ctx)];
+    const plan = livePlan(ctx);
+    await waitForBuild(ctx.io, { requests: buildRequests(plan, ctx.inputs.buildId), buildId: ctx.inputs.buildId, ...VERIFY_POLL });
+    return [...await liveAudit(ctx, plan), ...await servedCertificateFailures(ctx), ...await liveLighthouse(ctx)];
   } catch (e) {
     return [`verification could not complete: ${describeError(e)}`];
   }
@@ -55,8 +68,8 @@ async function liveFailures(ctx: StageContext, url: string): Promise<string[]> {
  * the version recorded before deploy if `rollback-on-failure` is true: an unverified build is not kept live.
  */
 export async function verifyStage(ctx: StageContext): Promise<void> {
-  const { url } = need(ctx.state, 'deploy', 'verify');
-  const failures = await liveFailures(ctx, url);
+  need(ctx.state, 'deploy', 'verify');
+  const failures = await liveFailures(ctx);
   if (failures.length === 0) return;
   const reason = `live verification failed:\n${failures.map((f) => `  - ${f}`).join('\n')}`;
   if (!ctx.inputs.rollbackOnFailure) {

@@ -81,12 +81,15 @@ export function fakeCore(opts: FakeCoreOptions): Core & { calls: string[] } {
     },
     liveCheckPlan(input) {
       calls.push('liveCheckPlan');
-      const { config, routes } = input;
+      const { config, routes, buildId } = input;
       if (config === undefined) return { ok: false, errors: [{ code: 'input.invalid', message: 'fake core needs config' }] };
+      // As the real plan does: the home page's HTML request expects this build's meta (index.live_build).
+      const expectFor = (r: string) => (r === '/' && buildId !== undefined
+        ? { status: 200, bodyIncludes: `<meta name="build" content="${buildId}">` } : { status: 200 });
       return {
         ok: true,
         value: [
-          ...routes.map((r) => ({ url: `${config.site.origin}${r}`, userAgent: 'browser', accept: 'text/html', expect: { status: 200 } })),
+          ...routes.map((r) => ({ url: `${config.site.origin}${r}`, userAgent: 'browser', accept: 'text/html', expect: expectFor(r) })),
           { url: `${config.site.origin}/`, userAgent: 'GPTBot', accept: 'text/markdown, text/html, */*', expect: { status: 200 } },
         ],
       };
