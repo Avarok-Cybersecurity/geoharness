@@ -90,7 +90,11 @@ describe('geoharness run', () => {
     const h = await harness({});
     h.w.staleLoads = 2;
     await runAll(h.ctx);
-    expect(h.log.filter((l) => l.startsWith('waiting for build'))).toHaveLength(2);
+    const waits = h.log.filter((l) => l.startsWith('waiting for build'));
+    expect(waits).toHaveLength(2);
+    // It waits on the URL the live check reads, not a cache-busting variant that the edge cache never held.
+    expect(waits[0]).toContain(`https://${HOST}/: HTTP 200, build meta previous`);
+    expect(h.ctx.state.rollback).toBeUndefined();
   });
 
   it('verify gives up after its bound', async () => {

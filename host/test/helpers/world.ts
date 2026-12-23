@@ -86,7 +86,9 @@ export function world(cf: FakeCf, host: string): SiteWorld {
         if (url.hostname === '127.0.0.1' && w.localDir !== undefined) return serveDir(w.localDir, url, md, 200);
         if (url.host !== host || w.outputDir === undefined) return { status: 404, headers: {}, body: '' };
         const res = await serveDir(w.outputDir, url, md, w.liveStatusFor(req.headers['user-agent'] ?? ''));
-        if (url.searchParams.has('geoharness-poll') && w.staleLoads > 0) {
+        // An edge cache keyed on the URL: the page's own URL keeps the previous build for `staleLoads` HTML
+        // loads, while any query string misses the cache and reaches the new version, as on Cloudflare.
+        if (!md && url.search === '' && w.staleLoads > 0 && /name="build"/.test(res.body)) {
           w.staleLoads -= 1;
           res.body = res.body.replace(/name="build" content="[^"]+"/, 'name="build" content="previous"');
         }
