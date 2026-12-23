@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { asObject, asString, parseJson } from '../lib/json.js';
-import { lighthouseRc } from '../lib/lighthouse-rc.js';
-import { lighthouseFailures, lighthouseMedians, type LighthouseFailure, type LighthouseMedian } from '../lib/lighthouse-report.js';
+import { LIGHTHOUSE_REMEASURE_RUNS, LIGHTHOUSE_RUNS, lighthouseRc } from '../lib/lighthouse-rc.js';
+import { lighthouseFailures, lighthouseMedians, urlsBelowMinimum, type LighthouseFailure, type LighthouseMedian } from '../lib/lighthouse-report.js';
 import type { StageContext } from './context.js';
 import { runTool, runToolOk } from './tools.js';
 
@@ -33,19 +33,35 @@ async function readLhrs(ctx: StageContext, dir: string): Promise<unknown[]> {
   return out;
 }
 
-/** collect (3 runs per URL) → upload → assert (median, 100 in all four categories) against `urls`. */
+async function writeRc(ctx: StageContext, path: string, urls: string[], blankPage: string, runs: number): Promise<string> {
+  await ctx.io.fs.writeText(path, JSON.stringify(lighthouseRc(urls, blankPage, runs), null, 2));
+  return path;
+}
+
+/**
+ * collect (LIGHTHOUSE_RUNS per URL) → assert (median, LIGHTHOUSE_MIN_SCORES). If that fails, the URLs below a minimum
+ * in any run are collected LIGHTHOUSE_REMEASURE_RUNS more times (additive, once) and assert judges every run again.
+ * Then upload.
+ */
 export async function runLighthouse(ctx: StageContext, urls: string[], label: string): Promise<LighthouseResult> {
+  const blankPage = urls[0];
+  if (blankPage === undefined) throw new Error('runLighthouse needs at least one URL to audit');
   const dir = await ctx.io.fs.makeTempDir(ctx.inputs.stateDir, `lhci-${label}-`);
-  const rc = join(dir, 'lighthouserc.json');
-  await ctx.io.fs.writeText(rc, JSON.stringify(lighthouseRc(urls), null, 2));
+  const rc = await writeRc(ctx, join(dir, 'lighthouserc.json'), urls, blankPage, LIGHTHOUSE_RUNS);
   // lhci runs in a temp dir that is not a git checkout; upload needs the commit, so it is given explicitly.
   const run = { cwd: dir, env: { LHCI_BUILD_CONTEXT__CURRENT_HASH: ctx.inputs.buildId }, timeoutMs: LHCI_TIMEOUT_MS };
   await runToolOk(ctx, 'lhci', ['collect', `--config=${rc}`], run);
+  let assert = await runTool(ctx, 'lhci', ['assert', `--config=${rc}`], run);
+  const again = assert.code === 0 ? [] : urlsBelowMinimum(await readLhrs(ctx, dir));
+  if (again.length > 0) {
+    ctx.io.log.info(`lighthouse: measuring ${again.length} URL(s) below a minimum ${LIGHTHOUSE_REMEASURE_RUNS} more times; the median of all ${LIGHTHOUSE_RUNS + LIGHTHOUSE_REMEASURE_RUNS} runs decides`);
+    const more = await writeRc(ctx, join(dir, 'lighthouserc-remeasure.json'), again, blankPage, LIGHTHOUSE_REMEASURE_RUNS);
+    await runToolOk(ctx, 'lhci', ['collect', '--additive', `--config=${more}`], run);
+    assert = await runTool(ctx, 'lhci', ['assert', `--config=${rc}`], run);
+  }
   await runToolOk(ctx, 'lhci', ['upload', `--config=${rc}`], run);
-  const links = await readLinks(ctx, dir);
   const lhrs = await readLhrs(ctx, dir);
-  const assert = await runTool(ctx, 'lhci', ['assert', `--config=${rc}`], run);
-  return { passed: assert.code === 0, urls, links, failures: lighthouseFailures(lhrs), medians: lighthouseMedians(lhrs) };
+  return { passed: assert.code === 0, urls, links: await readLinks(ctx, dir), failures: lighthouseFailures(lhrs), medians: lighthouseMedians(lhrs) };
 }
 
 /** One line per failing category, with the audits behind it, for error messages. */

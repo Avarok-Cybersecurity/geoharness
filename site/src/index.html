@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GeoHarness: agent-ready websites on Cloudflare's free plan</title>
-<meta name="description" content="A GitHub Action that builds any site, serves markdown twins to AI agents free on Cloudflare, gates on a GEO score and Lighthouse 100, and verifies it live.">
+<meta name="description" content="A GitHub Action that builds any site, serves markdown twins to AI agents free on Cloudflare, gates on a GEO score and Lighthouse 99–100, and verifies it live.">
 <link rel="canonical" href="https://geo.avarok.net/">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0b1120" media="(prefers-color-scheme: dark)">
@@ -33,7 +33,7 @@
 <!-- /generated:header -->
 <main id="content"><div class="wrap">
 <h1>Make any website agent-ready on Cloudflare's free plan</h1>
-<p class="lede">GeoHarness is a GitHub Action by Avarok Cybersecurity that builds your site, gives every page a markdown twin that AI agents receive when they ask for it, gates the build on a GEO score and Lighthouse 100, deploys it to Cloudflare and verifies the live result.</p>
+<p class="lede">GeoHarness is a GitHub Action by Avarok Cybersecurity that builds your site, gives every page a markdown twin that AI agents receive when they ask for it, gates the build on a GEO score and Lighthouse 99–100, deploys it to Cloudflare and verifies the live result.</p>
 <p class="meta">Version 1.0 · Updated <time datetime="2026-11-19">2026-11-19</time></p>
 
 <h2 id="problem">What problem does GeoHarness solve?</h2>
@@ -54,7 +54,7 @@
 <li><strong>Build</strong> detects your build (static, npm, SvelteKit, Vite, Python, Make, Worker assets or any command) and runs it without a shell.</li>
 <li><strong>Process</strong> writes twins, <code>llms.txt</code>, <code>llms-full.txt</code>, <code>sitemap.xml</code>, robots.txt with Content Signals, <code>_headers</code> and an IndexNow key, and fills missing head tags without overriding yours.</li>
 <li><strong>Audit</strong> scores the build for generative engines and stops on any blocking failure.</li>
-<li><strong>Lighthouse</strong> requires 100 in performance, accessibility, best practices and SEO, as the median of three runs.</li>
+<li><strong>Lighthouse</strong> requires 99 in performance and 100 in accessibility, best practices and SEO, as the median of three runs (nine for a page measured again after missing).</li>
 <li><strong>Deploy, zone, verify</strong> ship to Workers or Pages, apply the rewrite rules and free speed settings idempotently, then audit the live site with eight AI user agents.</li>
 <li><strong>IndexNow and summary</strong> announce changed URLs and write a report to the job summary.</li>
 </ol>

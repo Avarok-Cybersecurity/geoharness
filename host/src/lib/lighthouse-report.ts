@@ -1,7 +1,7 @@
 import { asObject, asString, isObject } from './json.js';
-import { LIGHTHOUSE_CATEGORIES } from './lighthouse-rc.js';
+import { LIGHTHOUSE_CATEGORIES, LIGHTHOUSE_MIN_SCORES } from './lighthouse-rc.js';
 
-/** A category whose median score is below 100 on one URL, with the audits that cost it points. */
+/** A category whose median score is below its minimum on one URL, with the audits that cost it points. */
 export interface LighthouseFailure { url: string; category: string; score: number; audits: string[] }
 
 /** One audited URL: the median score (0–100) per category and the ids of weighted audits failing in most runs. */
@@ -58,6 +58,12 @@ function majorityFailing(runs: Run[], c: string): { id: string; label: string }[
   return [...counts.values()].filter(({ n }) => n * 2 > runs.length).map(({ a }) => a);
 }
 
+/** URLs, in report order, where some run scored below a category's minimum. */
+export function urlsBelowMinimum(lhrs: unknown[]): string[] {
+  const below = (r: Run): boolean => LIGHTHOUSE_CATEGORIES.some((c) => (r.scores.get(c) ?? 0) < LIGHTHOUSE_MIN_SCORES[c]);
+  return [...byUrl(lhrs)].filter(([, runs]) => runs.some(below)).map(([url]) => url);
+}
+
 /** Per audited URL, in report order: median category scores and the failing audit ids, for the job summary. */
 export function lighthouseMedians(lhrs: unknown[]): LighthouseMedian[] {
   return [...byUrl(lhrs)].map(([url, runs]) => {
@@ -73,14 +79,14 @@ export function lighthouseMedians(lhrs: unknown[]): LighthouseMedian[] {
 
 /**
  * Per URL and category: the median score over the runs (what the median-run assertion judges) and, when it
- * is under 100, every weighted audit that failed in a majority of the runs.
+ * is under the category's minimum, every weighted audit that failed in a majority of the runs.
  */
 export function lighthouseFailures(lhrs: unknown[]): LighthouseFailure[] {
   const out: LighthouseFailure[] = [];
   for (const [url, runs] of byUrl(lhrs)) {
     for (const c of LIGHTHOUSE_CATEGORIES) {
       const score = median(runs.map((r) => r.scores.get(c) ?? 0));
-      if (score >= 1) continue;
+      if (score >= LIGHTHOUSE_MIN_SCORES[c]) continue;
       out.push({ url, category: c, score: Math.round(score * 100), audits: majorityFailing(runs, c).map((a) => a.label) });
     }
   }

@@ -15,7 +15,7 @@
   <a href="#license"><img alt="License: Apache-2.0 OR MIT" src="https://img.shields.io/badge/license-Apache--2.0%20OR%20MIT-blue"></a>
 </p>
 
-**GeoHarness** is a GitHub Action that makes any website agent-ready on Cloudflare's free plan. It builds your site, gives every page a markdown twin that AI agents receive when they send `Accept: text/markdown` (what Cloudflare's Markdown for Agents does on Pro and above), writes `llms.txt`, a sitemap and a robots.txt with Content Signals, gates the build on an evidence-graded GEO score and Lighthouse 100, deploys to Cloudflare Workers or Pages, and verifies the live site with real AI user agents. Its own site, [geo.avarok.net](https://geo.avarok.net), is built and deployed by this repository's action.
+**GeoHarness** is a GitHub Action that makes any website agent-ready on Cloudflare's free plan. It builds your site, gives every page a markdown twin that AI agents receive when they send `Accept: text/markdown` (what Cloudflare's Markdown for Agents does on Pro and above), writes `llms.txt`, a sitemap and a robots.txt with Content Signals, gates the build on an evidence-graded GEO score and Lighthouse 99–100, deploys to Cloudflare Workers or Pages, and verifies the live site with real AI user agents. Its own site, [geo.avarok.net](https://geo.avarok.net), is built and deployed by this repository's action.
 
 ## Contents
 
@@ -135,7 +135,7 @@ flowchart LR
   C --> PR[process<br/>twins, llms.txt, sitemap,<br/>robots, _headers, head tags]
   PR --> A{audit<br/>GEO score}
   A -->|blocking failure| X[stop: nothing deployed]
-  A --> L{Lighthouse<br/>100 x 4, median of 3}
+  A --> L{Lighthouse<br/>99 / 100 x 3, median}
   L -->|below 100| X
   L --> D[deploy<br/>Workers or Pages]
   D --> Z[zone<br/>3 rewrite rules shared by every site on the zone,<br/>free speed settings]
@@ -164,7 +164,7 @@ Composite actions do not enforce `required`, so GeoHarness validates every input
 | `target` | no | `workers` | Deploy target: workers (assets-only Worker on Custom Domains) or pages. |
 | `project-name` | yes | — | Worker or Pages project name (lower-case letters, digits, hyphens). |
 | `domains` | yes | — | Newline-separated host names to serve the site on. The host of site.origin in geoharness.toml must be one of them. |
-| `lighthouse` | no | `true` | Run the Lighthouse gates (100 in all four categories, median of 3 runs): before deploy against the output served locally by wrangler with the deploy's own config, and after deploy against the live site. false skips both. |
+| `lighthouse` | no | `true` | Run the Lighthouse gates (performance 99, accessibility, best practices and SEO 100, median of 3 runs; a URL that misses is measured 6 more times and judged on the median of all 9): before deploy against the output served locally by wrangler with the deploy's own config, and after deploy against the live site. false skips both. |
 | `lighthouse-max-urls` | no | — | How many URLs from the generated sitemap Lighthouse audits, locally and live. Required when lighthouse is true. |
 | `geo-min-score` | yes | — | Minimum GEO score (0–100) for the build audit and the live audit. |
 | `extra-optimizations` | yes | — | Free zone optimizations, as tokens applied left to right: all, none, &lt;id>, -&lt;id>. Ids: email_obfuscation, rocket_loader, early_hints, http3, brotli, smart_tiered_cache, zstd, bot_fight_mode, ai_bots_protection. Example: "all -rocket_loader". Zone-wide: they apply to every host on the zone, not only this site, so each site states its choice; there is no default. |
@@ -322,7 +322,7 @@ Every GeoHarness site on a Cloudflare zone shares one set of URL Rewrite rules, 
 
 ## Lighthouse gate
 
-`lighthouse: true` requires **100 in performance, accessibility, best practices and SEO**, as the **median of 3 runs** per URL, for the first `lighthouse-max-urls` URLs of the generated sitemap — twice:
+`lighthouse: true` requires **99 in performance and 100 in accessibility, best practices and SEO**, as the **median of 3 runs** per URL, for the first `lighthouse-max-urls` URLs of the generated sitemap — twice. When a URL misses, it is measured 6 more times, once, and judged on the median of all 9 runs, the first 3 included:
 
 1. **Before deploy**, against the processed output served locally by `wrangler dev --local` (wrangler 4.156.0) with **the same wrangler config the deploy uses** (`wrangler pages dev` for `target: pages`), so `_headers` (CSP included), `html_handling` and 404 handling are what production serves. No Cloudflare account is involved. Lighthouse CI's own static server ignores all three, which once let a CSP that blocks Lighthouse's `robots.txt` fetch pass the gate and score 92 in production.
 2. **After deploy**, against the live URLs, once the live build meta equals the commit. Only production shows what the edge adds, such as the Cloudflare Web Analytics beacon. On failure, `rollback-on-failure: true` puts production back on the version it served before (`wrangler rollback <version>` for workers, the Pages rollback API for pages); a first deploy has nothing to roll back to. The run then fails with the failing audits in the job summary.
@@ -352,7 +352,9 @@ See [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 **Why not just llms.txt?** Large studies find llms.txt is rarely fetched and does not correlate with AI citations. Agents that want markdown ask for the page they are reading with `Accept: text/markdown`; GeoHarness answers that request and still writes llms.txt because it is free.
 
-**Why the median of 3 Lighthouse runs?** A single run varies by several points on the same page with network and CPU noise. The median of three is Lighthouse CI's recommended aggregation and keeps a strict 100 gate from failing on noise.
+**Why the median of 3 Lighthouse runs?** A single run varies by several points on the same page with network and CPU noise. The median of three is Lighthouse CI's recommended aggregation.
+
+**Why 99 for performance, and 6 more runs?** Measured on GitHub-hosted runners (630 runs, 21 live pages of an unchanged site, Lighthouse 13.6 via Lighthouse CI 0.16.1, simulated throttling): performance scored 100 in 82% of runs, 99 in 17% and 98 in 1%; every page scored 99 at least once. The 99s came from simulated first contentful paint jumping from about 0.8 s to 1.5–1.75 s, and from total blocking time over 100 ms, with the same requests and bytes. At that rate a median of 3 at 100 fails a 20-page gate about 5 times in 6, and even a median of 19 runs fails it 1 time in 30, so 100 cannot be told from 99. At 99, the median of 3 passes 95% of gates on an unchanged site, and measuring a missing URL 6 more times raises that to 99.8%; a page below 99 in most runs still fails. Accessibility, best practices and SEO never varied, and stay at 100.
 
 **Does it need a paid Cloudflare plan?** No. Everything runs on the free plan; the only quota that can apply is the Workers request quota in the no-zone-access fallback.
 

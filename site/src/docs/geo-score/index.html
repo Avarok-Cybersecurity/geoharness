@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GEO score methodology · GeoHarness</title>
-<meta name="description" content="How GeoHarness computes its GEO score: category weights, every check with its severity, evidence grade and citations, and the Lighthouse 100 gate.">
+<meta name="description" content="How GeoHarness computes its GEO score: category weights, every check with its severity, evidence grade and citations, and the Lighthouse gate.">
 <link rel="canonical" href="https://geo.avarok.net/docs/geo-score/">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0b1120" media="(prefers-color-scheme: dark)">
@@ -95,8 +95,8 @@
 
 <h2 id="lighthouse">What does the Lighthouse gate require?</h2>
 <ul>
-<li>A score of 100 in performance, accessibility, best practices and SEO.</li>
-<li>The <strong>median of three runs</strong> per URL, because single Lighthouse runs vary by several points on the same page.</li>
+<li>A score of 99 in performance and 100 in accessibility, best practices and SEO. On GitHub-hosted runners an unchanged page scores 99 in performance in about one run in six, so 100 cannot be told from 99 there; the other categories do not vary.</li>
+<li>The <strong>median of three runs</strong> per URL, because single Lighthouse runs vary by several points on the same page. A URL that misses is measured six more times, once, and judged on the median of all nine.</li>
 <li>URLs are the first <code>lighthouse-max-urls</code> entries of the generated sitemap, served from the build output before anything is deployed.</li>
 <li>Reports are uploaded to Lighthouse CI's temporary public storage and linked from the job summary; do not run the gate on content that must stay private.</li>
 <li><code>lighthouse: false</code> skips the gate and says so in the summary.</li>

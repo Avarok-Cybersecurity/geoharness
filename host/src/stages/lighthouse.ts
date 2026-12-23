@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { lighthouseUrls } from '../lib/lighthouse-rc.js';
+import { LIGHTHOUSE_RULE, lighthouseUrls } from '../lib/lighthouse-rc.js';
 import { need, type StageContext } from './context.js';
 import { withLocalServer } from './local-server.js';
 import { describeFailures, runLighthouse } from './lighthouse-run.js';
@@ -30,6 +30,6 @@ export async function lighthouseStage(ctx: StageContext): Promise<void> {
   const result = await withLocalServer(ctx, paths[0] ?? '/', (origin) => runLighthouse(ctx, paths.map((p) => `${origin}${p}`), 'local'));
   ctx.state.lighthouse = { skipped: false, urls: result.urls, links: result.links, failures: result.failures, medians: result.medians };
   if (!result.passed) {
-    throw new Error(`Lighthouse gate failed: every category must score 100 (median of 3 runs):\n  - ${describeFailures(result)}`);
+    throw new Error(`Lighthouse gate failed: every category must reach its minimum (${LIGHTHOUSE_RULE}):\n  - ${describeFailures(result)}`);
   }
 }

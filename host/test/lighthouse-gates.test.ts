@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { ProcResult } from '../src/io/types.js';
@@ -22,19 +22,38 @@ function lhr(url: string, seo: number): string {
   });
 }
 
-/** lhci stand-in: collect writes 3 lhrs per URL (SEO from `seoFor`), upload writes links, assert fails below 100. */
-function lhci(seoFor: (url: string) => number): (c: ProcCall) => Promise<ProcResult | undefined> {
+/**
+ * lhci stand-in. collect writes numberOfRuns lhrs per URL, the nth run of a URL scoring seoFor(url, n) in SEO, and
+ * clears earlier results unless --additive; upload writes links; assert fails when a URL's median SEO is below 100 (its minimum).
+ */
+function lhci(seoFor: (url: string, run: number) => number): (c: ProcCall) => Promise<ProcResult | undefined> {
+  const runsOf = new Map<string, number>();
   return async (c) => {
     if (!c.args.includes(LHCI)) return undefined;
     const dir = join(c.options.cwd, '.lighthouseci');
-    const rc = JSON.parse(await readFile(configArg(c), 'utf8')) as { ci: { collect: { url: string[] } } };
+    const rc = JSON.parse(await readFile(configArg(c), 'utf8')) as { ci: { collect: { url: string[]; numberOfRuns: number } } };
     const urls = rc.ci.collect.url;
+    if (c.args.includes('collect') && !c.args.includes('--additive')) await rm(dir, { recursive: true, force: true });
     await mkdir(dir, { recursive: true });
     if (c.args.includes('collect')) {
-      for (const [i, u] of urls.entries()) for (const r of [0, 1, 2]) await writeFile(join(dir, `lhr-${i}${r}.json`), lhr(u, seoFor(u)));
+      for (const u of urls) {
+        for (let r = 0; r < rc.ci.collect.numberOfRuns; r++) {
+          const n = runsOf.get(u) ?? 0;
+          runsOf.set(u, n + 1);
+          await writeFile(join(dir, `lhr-${encodeURIComponent(u)}-${n}.json`), lhr(u, seoFor(u, n)));
+        }
+      }
     }
     if (c.args.includes('upload')) await writeFile(join(dir, 'links.json'), JSON.stringify(Object.fromEntries(urls.map((u) => [u, `https://storage.example${new URL(u).pathname}`]))));
-    if (c.args.includes('assert')) return { code: urls.some((u) => seoFor(u) < 1) ? 1 : 0, stdout: '', stderr: '' };
+    if (c.args.includes('assert')) {
+      const seo = new Map<string, number[]>();
+      for (const f of (await readdir(dir)).filter((f) => f.startsWith('lhr-'))) {
+        const l = JSON.parse(await readFile(join(dir, f), 'utf8')) as { requestedUrl: string; categories: { seo: { score: number } } };
+        seo.set(l.requestedUrl, [...(seo.get(l.requestedUrl) ?? []), l.categories.seo.score]);
+      }
+      const median = (xs: number[]): number => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] ?? 0;
+      return { code: [...seo.values()].some((xs) => median(xs) < 1) ? 1 : 0, stdout: '', stderr: '' };
+    }
     return undefined;
   };
 }
@@ -92,7 +111,7 @@ describe('post-deploy Lighthouse gate and rollback', () => {
 
   it('rolls the Worker back to the version recorded before deploy, then fails with the audits', async () => {
     const h = await harness({ cfState: CF_WITH_VERSION, inputs: { lighthouse: true, lighthouseMaxUrls: 1 }, onProc: liveFails });
-    await expect(runAll(h.ctx)).rejects.toThrow(/Lighthouse on the live site is below 100[\s\S]*robots-txt[\s\S]*Rolled back: rolled Worker geo-site back to version v-prev/);
+    await expect(runAll(h.ctx)).rejects.toThrow(/Lighthouse on the live site is below the gate[\s\S]*robots-txt[\s\S]*Rolled back: rolled Worker geo-site back to version v-prev/);
     const rollback = wranglerCalls(h).find((c) => c.args.includes('rollback'));
     expect(rollback?.args.slice(4)).toEqual(['rollback', 'v-prev', '--name', 'geo-site', '--message', `geoharness: post-deploy verification failed (${SHA.slice(0, 12)})`, '--yes']);
     expect(rollback?.options.env).toMatchObject({ CLOUDFLARE_API_TOKEN: 'test-token' });
@@ -100,6 +119,26 @@ describe('post-deploy Lighthouse gate and rollback', () => {
     expect(summary).toContain('**Rollback:** rolled Worker geo-site back to version v-prev');
     expect(summary).toContain(`| https://${HOST}/about/ | seo | 92 |`);
     expect(h.w.indexnow).toEqual([]);
+  });
+
+  it('measures a URL that dipped below a minimum again and passes on the median of all its runs', async () => {
+    const dips = lhci((u, n) => (u.startsWith('https://') && n < 2 ? 0.92 : 1));
+    const h = await harness({ cfState: CF_WITH_VERSION, inputs: { lighthouse: true, lighthouseMaxUrls: 1 }, onProc: dips });
+    await runAll(h.ctx);
+    expect(wranglerCalls(h).some((c) => c.args.includes('rollback'))).toBe(false);
+    const collects = lhciCalls(h).filter((c) => c.args.includes('collect'));
+    expect(collects.map((c) => c.args.includes('--additive'))).toEqual([false, false, true]);
+    const again = JSON.parse(await readFile(configArg(collects[2]), 'utf8')) as { ci: { collect: Record<string, unknown> } };
+    expect(again.ci.collect).toEqual({ url: [`https://${HOST}/about/`], numberOfRuns: 6, settings: { blankPage: `https://${HOST}/about/` } });
+    expect(lhciCalls(h).filter((c) => c.args.includes('assert'))).toHaveLength(3);
+    expect(lhciCalls(h).at(-1)?.args).toContain('upload');
+  });
+
+  it('still fails a URL below its minimum in most runs after measuring it again, counting the first runs', async () => {
+    const mostly = lhci((u, n) => (u.startsWith('https://') && n % 2 === 0 ? 0.92 : 1));
+    const h = await harness({ cfState: CF_WITH_VERSION, inputs: { lighthouse: true, lighthouseMaxUrls: 1 }, onProc: mostly });
+    await expect(runAll(h.ctx)).rejects.toThrow(/Lighthouse on the live site is below the gate \(performance 99, accessibility 100, best-practices 100, seo 100; median of 3 runs, and of 9 for a URL measured 6 more times after missing a minimum\)[\s\S]*Rolled back/);
+    expect(lhciCalls(h).filter((c) => c.args.includes('collect') && c.args.includes('--additive'))).toHaveLength(1);
   });
 
   it('a first deploy has nothing to roll back to and just fails', async () => {

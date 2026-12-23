@@ -2659,18 +2659,30 @@ import { join as join19 } from "node:path";
 // host/src/lib/lighthouse-rc.ts
 var LIGHTHOUSE_RUNS = 3;
 var LIGHTHOUSE_CATEGORIES = ["performance", "accessibility", "best-practices", "seo"];
+var LIGHTHOUSE_MIN_SCORES = {
+  performance: 0.99,
+  accessibility: 1,
+  "best-practices": 1,
+  seo: 1
+};
+var LIGHTHOUSE_REMEASURE_RUNS = 6;
+var pct = (s) => Math.round(s * 100);
+var LIGHTHOUSE_RULE = `${LIGHTHOUSE_CATEGORIES.map((c) => `${c} ${pct(LIGHTHOUSE_MIN_SCORES[c])}`).join(", ")}; median of ${LIGHTHOUSE_RUNS} runs, and of ${LIGHTHOUSE_RUNS + LIGHTHOUSE_REMEASURE_RUNS} for a URL measured ${LIGHTHOUSE_REMEASURE_RUNS} more times after missing a minimum`;
 function lighthouseUrls(sitemapXml, pageRoutes, origin, max) {
   const pages = new Set(pageRoutes);
   return parseSitemap(sitemapXml).map((e) => new URL(e.loc).pathname).filter((path) => pages.has(path)).slice(0, max).map((path) => `${origin}${path}`);
 }
-function lighthouseRc(urls) {
-  const blankPage = urls[0];
-  if (blankPage === void 0) throw new Error("lighthouseRc needs at least one URL to audit");
-  const assertion = ["error", { minScore: 1, aggregationMethod: "median-run" }];
+function lighthouseRc(urls, blankPage, runs) {
+  if (urls.length === 0) throw new Error("lighthouseRc needs at least one URL to audit");
   return {
     ci: {
-      collect: { url: urls, numberOfRuns: LIGHTHOUSE_RUNS, settings: { blankPage } },
-      assert: { assertions: Object.fromEntries(LIGHTHOUSE_CATEGORIES.map((c) => [`categories:${c}`, assertion])) },
+      collect: { url: urls, numberOfRuns: runs, settings: { blankPage } },
+      assert: {
+        assertions: Object.fromEntries(LIGHTHOUSE_CATEGORIES.map((c) => [
+          `categories:${c}`,
+          ["error", { minScore: LIGHTHOUSE_MIN_SCORES[c], aggregationMethod: "median-run" }]
+        ]))
+      },
       upload: { target: "temporary-public-storage" }
     }
   };
@@ -2797,6 +2809,10 @@ function majorityFailing(runs, c) {
   }
   return [...counts.values()].filter(({ n }) => n * 2 > runs.length).map(({ a }) => a);
 }
+function urlsBelowMinimum(lhrs) {
+  const below = (r) => LIGHTHOUSE_CATEGORIES.some((c) => (r.scores.get(c) ?? 0) < LIGHTHOUSE_MIN_SCORES[c]);
+  return [...byUrl(lhrs)].filter(([, runs]) => runs.some(below)).map(([url]) => url);
+}
 function lighthouseMedians(lhrs) {
   return [...byUrl(lhrs)].map(([url, runs]) => {
     const scores = {};
@@ -2813,7 +2829,7 @@ function lighthouseFailures(lhrs) {
   for (const [url, runs] of byUrl(lhrs)) {
     for (const c of LIGHTHOUSE_CATEGORIES) {
       const score = median(runs.map((r) => r.scores.get(c) ?? 0));
-      if (score >= 1) continue;
+      if (score >= LIGHTHOUSE_MIN_SCORES[c]) continue;
       out.push({ url, category: c, score: Math.round(score * 100), audits: majorityFailing(runs, c).map((a) => a.label) });
     }
   }
@@ -2837,17 +2853,28 @@ async function readLhrs(ctx, dir) {
   for (const f of files) out.push(parseJson(await ctx.io.fs.readText(join18(base, f)), f));
   return out;
 }
+async function writeRc(ctx, path, urls, blankPage, runs) {
+  await ctx.io.fs.writeText(path, JSON.stringify(lighthouseRc(urls, blankPage, runs), null, 2));
+  return path;
+}
 async function runLighthouse(ctx, urls, label) {
+  const blankPage = urls[0];
+  if (blankPage === void 0) throw new Error("runLighthouse needs at least one URL to audit");
   const dir = await ctx.io.fs.makeTempDir(ctx.inputs.stateDir, `lhci-${label}-`);
-  const rc = join18(dir, "lighthouserc.json");
-  await ctx.io.fs.writeText(rc, JSON.stringify(lighthouseRc(urls), null, 2));
+  const rc = await writeRc(ctx, join18(dir, "lighthouserc.json"), urls, blankPage, LIGHTHOUSE_RUNS);
   const run = { cwd: dir, env: { LHCI_BUILD_CONTEXT__CURRENT_HASH: ctx.inputs.buildId }, timeoutMs: LHCI_TIMEOUT_MS };
   await runToolOk(ctx, "lhci", ["collect", `--config=${rc}`], run);
+  let assert = await runTool(ctx, "lhci", ["assert", `--config=${rc}`], run);
+  const again = assert.code === 0 ? [] : urlsBelowMinimum(await readLhrs(ctx, dir));
+  if (again.length > 0) {
+    ctx.io.log.info(`lighthouse: measuring ${again.length} URL(s) below a minimum ${LIGHTHOUSE_REMEASURE_RUNS} more times; the median of all ${LIGHTHOUSE_RUNS + LIGHTHOUSE_REMEASURE_RUNS} runs decides`);
+    const more = await writeRc(ctx, join18(dir, "lighthouserc-remeasure.json"), again, blankPage, LIGHTHOUSE_REMEASURE_RUNS);
+    await runToolOk(ctx, "lhci", ["collect", "--additive", `--config=${more}`], run);
+    assert = await runTool(ctx, "lhci", ["assert", `--config=${rc}`], run);
+  }
   await runToolOk(ctx, "lhci", ["upload", `--config=${rc}`], run);
-  const links = await readLinks(ctx, dir);
   const lhrs = await readLhrs(ctx, dir);
-  const assert = await runTool(ctx, "lhci", ["assert", `--config=${rc}`], run);
-  return { passed: assert.code === 0, urls, links, failures: lighthouseFailures(lhrs), medians: lighthouseMedians(lhrs) };
+  return { passed: assert.code === 0, urls, links: await readLinks(ctx, dir), failures: lighthouseFailures(lhrs), medians: lighthouseMedians(lhrs) };
 }
 function describeFailures(r) {
   if (r.failures.length === 0) return "see the report links";
@@ -2875,7 +2902,7 @@ async function lighthouseStage(ctx) {
   const result = await withLocalServer(ctx, paths[0] ?? "/", (origin) => runLighthouse(ctx, paths.map((p) => `${origin}${p}`), "local"));
   ctx.state.lighthouse = { skipped: false, urls: result.urls, links: result.links, failures: result.failures, medians: result.medians };
   if (!result.passed) {
-    throw new Error(`Lighthouse gate failed: every category must score 100 (median of 3 runs):
+    throw new Error(`Lighthouse gate failed: every category must reach its minimum (${LIGHTHOUSE_RULE}):
   - ${describeFailures(result)}`);
   }
 }
@@ -3308,7 +3335,7 @@ async function liveLighthouse(ctx) {
   const config = need(ctx.state, "config", "verify");
   const result = await runLighthouse(ctx, await auditedUrls(ctx, config.site.origin), "live");
   ctx.state.liveLighthouse = { skipped: false, urls: result.urls, links: result.links, failures: result.failures, medians: result.medians };
-  return result.passed ? [] : [`Lighthouse on the live site is below 100 (median of 3 runs):
+  return result.passed ? [] : [`Lighthouse on the live site is below the gate (${LIGHTHOUSE_RULE}):
     - ${describeFailures(result).replace(/\n {2}- /g, "\n    - ")}`];
 }
 async function liveFailures(ctx, url) {

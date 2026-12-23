@@ -34,6 +34,13 @@ All notable changes to GeoHarness are documented here. The format follows
 
 ### Changed
 
+- Lighthouse gate: performance must reach 99 (accessibility, best practices and SEO stay at 100), and a URL that
+  misses any minimum after its 3 runs is measured 6 more times (`lhci collect --additive`, once) and judged on the
+  median of all 9, the first 3 included. Measured on GitHub-hosted runners against an unchanged live site (630 runs,
+  21 pages, Lighthouse 13.6, simulated throttling): performance was 100 in 82% of runs, 99 in 17%, 98 in 1%; every page
+  dipped at least once, through simulated FCP moving from about 0.8 s to 1.5–1.75 s or TBT over 100 ms with the same
+  requests and bytes. A median of 3 at 100 failed a 20-page gate about 5 times in 6 on that data (median of 19: 1 in
+  30); at 99 with the extra runs it passes 99.8%. The other three categories did not vary.
 - URL Rewrite rules are shared by every GeoHarness site on a zone: 3 per zone (a fourth for a site with file-style
   pages) instead of 3 per host, described `geoharness:* markdown twin (…)` and guarded by `http.host in {…}`, so
   matching and rewriting are unchanged for every host. A deploy reads the zone, adds its own hosts and writes only

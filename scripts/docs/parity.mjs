@@ -42,7 +42,7 @@ export function parityDoc() {
     '',
     'An independent [geo.new](https://geo.new/) audit of https://geo.avarok.net/ (2026-11-19, rules `geo-new-rules-v23`)',
     'found gaps GeoHarness\'s own audit scored as perfect (99.9). Every geo.new check is mapped here onto GeoHarness:',
-    'an existing check, a check added for it, the Lighthouse 100 gate, something GeoHarness generates by construction,',
+    'an existing check, a check added for it, the Lighthouse gate, something GeoHarness generates by construction,',
     'or the reason it is not scored. Evidence grades are those of [CITATIONS.md](../CITATIONS.md); everything below',
     'grade A/B access and indexability evidence is advisory, so it lowers the score without blocking a deploy.',
     '',
