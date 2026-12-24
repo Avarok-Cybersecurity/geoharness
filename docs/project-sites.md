@@ -184,6 +184,30 @@ There is no install step and no build command. Add the output directory to `.git
 3. In `refresh.toml`, remove `[accent]` and `[replaces]`.
 4. Commit the generated `.avarok/site.json`.
 
+## Add-ons (a live demo)
+
+A page add-on, such as a live comparison that runs in the browser, is a module in the project's repository named by
+`refresh.toml` `addon = "demo/addon.mjs"`. Its default export gets `{ root, config, refresh, pkg }` (the repository
+root, geoharness.toml, refresh.toml and the manifest), may do its own I/O, and returns every one of these keys; a
+missing or unknown one is an error:
+
+```js
+export default async function addon({ root, pkg }) {
+  return {
+    css: '.live { … }',                    // joins the one inline stylesheet (one hash)
+    home: { afterStats: '<section …>', endOfMain: '<dialog …>' }, // home page, inside <main>, in every template
+    script: "import('/demo/boot.mjs');",   // one inline module script on the home page, by hash
+    files: { 'demo/boot.mjs': 'demo/boot.mjs', 'demo/x_bg.wasm': 'demo/.build/x_bg.wasm' },
+    csp: { selfScripts: true, wasm: true, workers: true }, // 'self' scripts, 'wasm-unsafe-eval', worker-src 'self'
+  };
+}
+```
+
+Empty strings, `{}` and `false` say "none". `files` maps a served path to a repository path; it may not serve HTML or
+leave the site. The add-on's markup is laid out by the site's template and can use its custom properties (`--ink`,
+`--muted`, `--accent-ink`, `--surface`, `--line`, `--r1`, `--fb`, `--fm`), so it follows the theme. Lighthouse is
+measured with a demo unopened, so its markup must load nothing until it is used.
+
 ## Security
 
 The generator writes one inline stylesheet and one inline script (the theme control and copy buttons) per page, and
