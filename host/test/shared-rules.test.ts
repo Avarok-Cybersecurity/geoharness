@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { RewriteRule } from '../src/core/types-index.js';
 import type { CfRule } from '../src/io/cloudflare/rulesets.js';
 import { coverageGaps, planSharedRules, type RuleOp } from '../src/lib/shared-plan.js';
-import { coverage, kindKey, kindOfCoreRule, parseLegacy, parseShared, renderShared, SHARED_TAG } from '../src/lib/shared-rules.js';
+import { coverage, kindKey, kindOfCoreRule, parseLegacy, parseShared, renderShared, REWRITE_RULES, SHARED_TAG } from '../src/lib/shared-rules.js';
 import { ownSite } from '../src/stages/zone-rules.js';
 import { expectedJson, REPO } from './helpers/real-core.js';
 
@@ -31,7 +31,7 @@ function steps(start: CfRule[], ops: RuleOp[]): CfRule[][] {
 }
 const served = (rules: CfRule[]): Record<string, string[]> =>
   Object.fromEntries([...coverage(rules)].map(([k, hosts]) => [KINDS.find((x) => kindKey(x) === k)?.label ?? k, [...hosts].sort()]));
-const deploy = (rules: CfRule[] | undefined, hosts: string[], remove: string[] = []) => planSharedRules(rules, site(...hosts), remove);
+const deploy = (rules: CfRule[] | undefined, hosts: string[], remove: string[] = []) => planSharedRules(REWRITE_RULES, rules, site(...hosts), remove);
 
 describe('shared rule expressions', () => {
   it('match exactly what the per-host rules matched, with the host test widened to a set', () => {
@@ -142,7 +142,7 @@ describe('migration from per-host rules (avarok.net)', () => {
 
   it('a site whose layout differs gets its own bare-path rule, added before its old one is dropped', () => {
     const sibling = KINDS.map((k) => (k.pathExpression.endsWith('"/index.md")') ? { ...k, pathExpression: 'concat(http.request.uri.path, ".md")' } : k));
-    const moved = planSharedRules(plan.final, { kinds: sibling, hosts: ['vortex.avarok.net'] }, []);
+    const moved = planSharedRules(REWRITE_RULES, plan.final, { kinds: sibling, hosts: ['vortex.avarok.net'] }, []);
     expect(moved.ops.map((o) => o.op)).toEqual(['post', 'patch']);
     expect(moved.final).toHaveLength(4);
     const bare = sibling.find((k) => k.pathExpression.endsWith('".md")'));

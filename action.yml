@@ -76,8 +76,8 @@ inputs:
     required: false
   zone-remove-hosts:
     description: >-
-      Newline-separated host names to take out of the zone's shared URL Rewrite rules, for a site retired from
-      another repository or run; never one of domains. Every GeoHarness site on a zone shares one set of rules, and
+      Newline-separated host names to take out of the zone's shared URL Rewrite and Compression rules, for a site
+      retired from another repository or run; never one of domains. Every GeoHarness site on a zone shares one set of rules, and
       a deploy only ever adds its own hosts to it, so this is the only way a host leaves. Not needed otherwise.
     required: false
   certificate-renewal:

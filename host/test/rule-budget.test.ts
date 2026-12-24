@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { ruleBudgetProblem } from '../src/lib/rule-budget.js';
 import { planSharedRules } from '../src/lib/shared-plan.js';
+import { REWRITE_RULES } from '../src/lib/shared-rules.js';
 import { runAll } from '../src/stages/index.js';
 import { mutations } from './helpers/cf-server.js';
 import { currentCf, harness, HOST, wranglerCalls, ZONE } from './helpers/harness.js';
@@ -67,11 +68,11 @@ describe('URL Rewrite budget at the peak', () => {
     const kind = (k: string, path: string) => ({ label: k, tail: `any(x) and ${k})`, pathExpression: path });
     const index = [kind('dir', 'd'), kind('bare', 'concat(p, "/index.md")'), kind('html', 'h')];
     const sibling = [kind('dir', 'd'), kind('bare', 'concat(p, ".md")'), kind('html', 'h')];
-    const start = planSharedRules(foreign(7), { kinds: index, hosts: [HOST] }, []).final.map((r, i) => ({ ...r, id: `s${i}` }));
-    const moved = planSharedRules(start, { kinds: sibling, hosts: [HOST] }, []);
+    const start = planSharedRules(REWRITE_RULES, foreign(7), { kinds: index, hosts: [HOST] }, []).final.map((r, i) => ({ ...r, id: `s${i}` }));
+    const moved = planSharedRules(REWRITE_RULES, start, { kinds: sibling, hosts: [HOST] }, []);
     expect([moved.final.length, moved.peak]).toEqual([10, 11]);
     const zone = { ...ZONE, plan: 'free' };
     expect(ruleBudgetProblem(zone, moved)).toContain('needs 11 (10 once done, 11 at once while it migrates)');
-    expect(ruleBudgetProblem(zone, planSharedRules(start, { kinds: index, hosts: [HOST] }, []))).toBeUndefined();
+    expect(ruleBudgetProblem(zone, planSharedRules(REWRITE_RULES, start, { kinds: index, hosts: [HOST] }, []))).toBeUndefined();
   });
 });

@@ -67,6 +67,14 @@ All notable changes to GeoHarness are documented here. The format follows
 
 ### Fixed
 
+- An eleventh GeoHarness site on a Free zone failed at the zone stage ("11 out of 10"): each site wrote its own
+  Compression Rule. Every site on a zone now shares one, `geoharness:* zstd`, with the same action and parameters and
+  the zone's hosts in one `http.host in {...}` set; a deploy adds its own hosts to it idempotently, one rule per
+  write, the same way as the shared URL Rewrite rules (the planner is now one, parameterised by rule family). The
+  first deploy folds the per-host rules of earlier versions into it, never holding more rules than the zone already
+  did; `zone-remove-hosts` takes a host out of it too. Sites still on an earlier version keep deploying: they add back
+  their own per-host rule beside the shared one, and the next deploy of this version folds it in.
+
 - Post-deploy verification waits for the new build to be served steadily, not once. While a new Worker version
   propagates, the edge can answer the same request with the new build and then the previous one: heapdex.avarok.net
   (run 51402146040) passed the poll at once, and the audit's identical request for `/` two seconds later read the

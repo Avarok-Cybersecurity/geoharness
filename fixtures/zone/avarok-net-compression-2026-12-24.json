@@ -1,0 +1,232 @@
+[
+  {
+    "action": "compress_response",
+    "action_parameters": {
+      "algorithms": [
+        {
+          "name": "zstd"
+        },
+        {
+          "name": "brotli"
+        },
+        {
+          "name": "gzip"
+        }
+      ]
+    },
+    "description": "geoharness:geo.avarok.net zstd",
+    "enabled": true,
+    "expression": "(http.host in {\"geo.avarok.net\"})",
+    "id": "7df7c3056c2d423485dc4f6aaedc54b3",
+    "last_updated": "2026-11-19T22:00:59.061927Z",
+    "ref": "7df7c3056c2d423485dc4f6aaedc54b3",
+    "version": "1"
+  },
+  {
+    "action": "compress_response",
+    "action_parameters": {
+      "algorithms": [
+        {
+          "name": "zstd"
+        },
+        {
+          "name": "brotli"
+        },
+        {
+          "name": "gzip"
+        }
+      ]
+    },
+    "description": "geoharness:avarok.net zstd",
+    "enabled": true,
+    "expression": "(http.host in {\"avarok.net\" \"www.avarok.net\"})",
+    "id": "275fb6ed333545e3a743f8029e340363",
+    "last_updated": "2026-11-19T23:45:16.684289Z",
+    "ref": "275fb6ed333545e3a743f8029e340363",
+    "version": "1"
+  },
+  {
+    "action": "compress_response",
+    "action_parameters": {
+      "algorithms": [
+        {
+          "name": "zstd"
+        },
+        {
+          "name": "brotli"
+        },
+        {
+          "name": "gzip"
+        }
+      ]
+    },
+    "description": "geoharness:vortex.avarok.net zstd",
+    "enabled": true,
+    "expression": "(http.host in {\"vortex.avarok.net\"})",
+    "id": "cbe8ab559a9f4bb0af81f012a237ad29",
+    "last_updated": "2026-11-29T01:07:56.088943Z",
+    "ref": "cbe8ab559a9f4bb0af81f012a237ad29",
+    "version": "1"
+  },
+  {
+    "action": "compress_response",
+    "action_parameters": {
+      "algorithms": [
+        {
+          "name": "zstd"
+        },
+        {
+          "name": "brotli"
+        },
+        {
+          "name": "gzip"
+        }
+      ]
+    },
+    "description": "geoharness:heic-rs.avarok.net zstd",
+    "enabled": true,
+    "expression": "(http.host in {\"heic-rs.avarok.net\"})",
+    "id": "5643d5ab2fd440a39d023a7da07dae55",
+    "last_updated": "2026-11-30T03:29:36.737176Z",
+    "ref": "5643d5ab2fd440a39d023a7da07dae55",
+    "version": "1"
+  },
+  {
+    "action": "compress_response",
+    "action_parameters": {
+      "algorithms": [
+        {
+          "name": "zstd"
+        },
+        {
+          "name": "brotli"
+        },
+        {
+          "name": "gzip"
+        }
+      ]
+    },
+    "description": "geoharness:perennial.avarok.net zstd",
+    "enabled": true,
+    "expression": "(http.host in {\"perennial.avarok.net\"})",
+    "id": "b19f014b6bb3422d93de341bda506c65",
+    "last_updated": "2026-12-02T01:22:56.477069Z",
+    "ref": "b19f014b6bb3422d93de341bda506c65",
+    "version": "1"
+  },
+  {
+    "action": "compress_response",
+    "action_parameters": {
+      "algorithms": [
+        {
+          "name": "zstd"
+        },
+        {
+          "name": "brotli"
+        },
+        {
+          "name": "gzip"
+        }
+      ]
+    },
+    "description": "geoharness:glance.avarok.net zstd",
+    "enabled": true,
+    "expression": "(http.host in {\"glance.avarok.net\"})",
+    "id": "cc9b3f5ef61d4fb5b6ccba946ef5013f",
+    "last_updated": "2026-12-02T02:29:39.36776Z",
+    "ref": "cc9b3f5ef61d4fb5b6ccba946ef5013f",
+    "version": "1"
+  },
+  {
+    "action": "compress_response",
+    "action_parameters": {
+      "algorithms": [
+        {
+          "name": "zstd"
+        },
+        {
+          "name": "brotli"
+        },
+        {
+          "name": "gzip"
+        }
+      ]
+    },
+    "description": "geoharness:heapdex.avarok.net zstd",
+    "enabled": true,
+    "expression": "(http.host in {\"heapdex.avarok.net\"})",
+    "id": "abf20712fd954a92ac5bde1a9fff6a68",
+    "last_updated": "2026-12-23T17:43:51.452432Z",
+    "ref": "abf20712fd954a92ac5bde1a9fff6a68",
+    "version": "1"
+  },
+  {
+    "action": "compress_response",
+    "action_parameters": {
+      "algorithms": [
+        {
+          "name": "zstd"
+        },
+        {
+          "name": "brotli"
+        },
+        {
+          "name": "gzip"
+        }
+      ]
+    },
+    "description": "geoharness:swath.avarok.net zstd",
+    "enabled": true,
+    "expression": "(http.host in {\"swath.avarok.net\"})",
+    "id": "8638ed22522d4e70846e9436128d7657",
+    "last_updated": "2026-12-23T20:12:15.470927Z",
+    "ref": "8638ed22522d4e70846e9436128d7657",
+    "version": "1"
+  },
+  {
+    "action": "compress_response",
+    "action_parameters": {
+      "algorithms": [
+        {
+          "name": "zstd"
+        },
+        {
+          "name": "brotli"
+        },
+        {
+          "name": "gzip"
+        }
+      ]
+    },
+    "description": "geoharness:tinto.avarok.net zstd",
+    "enabled": true,
+    "expression": "(http.host in {\"tinto.avarok.net\"})",
+    "id": "ec8b030eaf5b4d9ba94c2d0f4801f7ed",
+    "last_updated": "2026-12-24T05:33:45.899658Z",
+    "ref": "ec8b030eaf5b4d9ba94c2d0f4801f7ed",
+    "version": "1"
+  },
+  {
+    "action": "compress_response",
+    "action_parameters": {
+      "algorithms": [
+        {
+          "name": "zstd"
+        },
+        {
+          "name": "brotli"
+        },
+        {
+          "name": "gzip"
+        }
+      ]
+    },
+    "description": "geoharness:leafmark.avarok.net zstd",
+    "enabled": true,
+    "expression": "(http.host in {\"leafmark.avarok.net\"})",
+    "id": "a0412d3139e44b5fa297bfda80d1f27d",
+    "last_updated": "2026-12-24T06:20:50.517707Z",
+    "ref": "a0412d3139e44b5fa297bfda80d1f27d",
+    "version": "1"
+  }
+]
