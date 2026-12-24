@@ -15,7 +15,7 @@ export async function servedCertificateFailures(ctx: StageContext): Promise<stri
   const failures: string[] = [];
   for (const o of deployed) {
     try {
-      const served = inspectPair(await fetchLivePair(ctx.io, origin, o.path), o.domain);
+      const served = inspectPair(await fetchLivePair(ctx.io, origin, o.path, ctx.inputs.probeRedirect), o.domain);
       const problem = servedProblem(o, served, ctx.io.clock.nowMs());
       if (problem !== undefined) failures.push(`certificates.served ${origin}/${o.path}.pem (${o.domain}): ${problem}`);
     } catch (e) {

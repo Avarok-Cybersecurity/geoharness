@@ -12,14 +12,29 @@ import { getWithRetry } from './live.js';
 
 const pairFiles = (path: string): { pem: string; key: string } => ({ pem: `${path}.pem`, key: `${path}.key` });
 
-/** The pair the site serves now: undefined when either file is 404; any other status or a failed request throws. */
-export async function fetchLivePair(io: HostIO, origin: string, path: string): Promise<PairText | undefined> {
+/**
+ * How a site says it has no such file: a 404, or, with probe redirects on (`probeRedirect`), the 302 to that URL
+ * which replaces the 404 of a path scanners probe. A certificate's `.pem` and `.key` are such paths, so a site that
+ * has not served its certificate yet answers the redirect, not a 404.
+ */
+function saysAbsent(res: { status: number; headers: Record<string, string> }, probeRedirect: string | undefined): boolean {
+  return res.status === 404 || (res.status === 302 && probeRedirect !== undefined && res.headers.location === probeRedirect);
+}
+
+/**
+ * The pair the site serves now: undefined when either file is absent (saysAbsent); any other status or a failed
+ * request throws.
+ */
+export async function fetchLivePair(io: HostIO, origin: string, path: string, probeRedirect: string | undefined): Promise<PairText | undefined> {
   const out: Partial<PairText> = {};
   for (const [kind, file] of Object.entries(pairFiles(path)) as ['pem' | 'key', string][]) {
     const url = `${origin}/${file}`;
     const res = await getWithRetry(io, url, { accept: '*/*' }, 'certificate');
-    if (res.status === 404) return undefined;
-    if (res.status !== 200) throw new Error(`GET ${url}: HTTP ${res.status} (expected 200, or 404 when the site serves no certificate yet)`);
+    if (saysAbsent(res, probeRedirect)) return undefined;
+    if (res.status !== 200) {
+      const to = res.headers.location === undefined ? '' : ` to ${res.headers.location}`;
+      throw new Error(`GET ${url}: HTTP ${res.status}${to} (expected 200, or, when the site serves no certificate yet, 404 or the 302 to probe-redirect)`);
+    }
     out[kind] = res.body;
   }
   return out.pem === undefined || out.key === undefined ? undefined : { pem: out.pem, key: out.key };
@@ -77,7 +92,7 @@ async function oneCertificate(ctx: StageContext, cert: Certificate, outputDir: s
       throw new Error(`the build output already has ${file}; [[certificates]] path "${cert.path}" is owned by GeoHarness — remove the file from the build`);
     }
   }
-  const pair = await fetchLivePair(io, origin, cert.path);
+  const pair = await fetchLivePair(io, origin, cert.path, ctx.inputs.probeRedirect);
   const state = inspectPair(pair, cert.domain);
   const nowMs = io.clock.nowMs();
   const decision = renewalDecision({ live: state, nowMs, windowDays: cert.renewWithinDays, mode, dryRun: !ctx.inputs.deploy });

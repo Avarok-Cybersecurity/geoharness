@@ -1660,13 +1660,19 @@ ${tail2.map((l) => `  ${l}`).join("\n")}`);
 
 // host/src/stages/certificates.ts
 var pairFiles = (path) => ({ pem: `${path}.pem`, key: `${path}.key` });
-async function fetchLivePair(io, origin, path) {
+function saysAbsent(res, probeRedirect) {
+  return res.status === 404 || res.status === 302 && probeRedirect !== void 0 && res.headers.location === probeRedirect;
+}
+async function fetchLivePair(io, origin, path, probeRedirect) {
   const out = {};
   for (const [kind, file] of Object.entries(pairFiles(path))) {
     const url = `${origin}/${file}`;
     const res = await getWithRetry(io, url, { accept: "*/*" }, "certificate");
-    if (res.status === 404) return void 0;
-    if (res.status !== 200) throw new Error(`GET ${url}: HTTP ${res.status} (expected 200, or 404 when the site serves no certificate yet)`);
+    if (saysAbsent(res, probeRedirect)) return void 0;
+    if (res.status !== 200) {
+      const to = res.headers.location === void 0 ? "" : ` to ${res.headers.location}`;
+      throw new Error(`GET ${url}: HTTP ${res.status}${to} (expected 200, or, when the site serves no certificate yet, 404 or the 302 to probe-redirect)`);
+    }
     out[kind] = res.body;
   }
   return out.pem === void 0 || out.key === void 0 ? void 0 : { pem: out.pem, key: out.key };
@@ -1723,7 +1729,7 @@ async function oneCertificate(ctx, cert, outputDir, mode, origin) {
       throw new Error(`the build output already has ${file}; [[certificates]] path "${cert.path}" is owned by GeoHarness \u2014 remove the file from the build`);
     }
   }
-  const pair = await fetchLivePair(io, origin, cert.path);
+  const pair = await fetchLivePair(io, origin, cert.path, ctx.inputs.probeRedirect);
   const state = inspectPair(pair, cert.domain);
   const nowMs = io.clock.nowMs();
   const decision = renewalDecision({ live: state, nowMs, windowDays: cert.renewWithinDays, mode, dryRun: !ctx.inputs.deploy });
@@ -3481,7 +3487,7 @@ async function servedCertificateFailures(ctx) {
   const failures = [];
   for (const o of deployed) {
     try {
-      const served = inspectPair(await fetchLivePair(ctx.io, origin, o.path), o.domain);
+      const served = inspectPair(await fetchLivePair(ctx.io, origin, o.path, ctx.inputs.probeRedirect), o.domain);
       const problem = servedProblem(o, served, ctx.io.clock.nowMs());
       if (problem !== void 0) failures.push(`certificates.served ${origin}/${o.path}.pem (${o.domain}): ${problem}`);
     } catch (e) {
