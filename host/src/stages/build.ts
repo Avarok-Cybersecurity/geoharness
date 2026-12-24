@@ -8,6 +8,7 @@ export function adaptersFor(ctx: StageContext): Adapter[] {
     buildCommand: ctx.inputs.buildCommand,
     outputDir: ctx.inputs.outputDir,
     tempDir: ctx.inputs.stateDir,
+    generator: ctx.generator,
   });
 }
 

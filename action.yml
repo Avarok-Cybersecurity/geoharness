@@ -19,14 +19,14 @@ inputs:
     description: Directory of the site inside the repository; it must contain geoharness.toml. With content.sources set, check the repository out with fetch-depth 0 (a shallow clone is refused).
     required: true
   adapter:
-    description: "Build adapter: auto (detect), static, command, npm, sveltekit-static, python, make, vite-prerender, worker-assets."
+    description: "Build adapter: auto (detect), static, command, project, npm, sveltekit-static, python, make, vite-prerender, worker-assets."
     required: false
     default: auto
   build-command:
     description: Build command, run without a shell (quotes group words; pipes, redirects, ; & $ are rejected — use a script).
     required: false
   output-dir:
-    description: Build output directory relative to site-path. Required by static, command, python and make.
+    description: Build output directory relative to site-path. Required by static, command, project, python and make.
     required: false
   target:
     description: "Deploy target: workers (assets-only Worker on Custom Domains) or pages."

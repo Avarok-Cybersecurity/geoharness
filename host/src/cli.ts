@@ -20,10 +20,14 @@ const USAGE = `usage:
   geoharness audit <url> [--config geoharness.toml --build-id <sha>] [--build-id <sha>]
                                  live audit of any URL (config-less unless --config)`;
 
-/** Layout of the shipped action: dist/cli.mjs, dist/core/geoharness_wasm.js, edge/negotiate.mjs, edge/probes.mjs. */
+/**
+ * Layout of the shipped action: dist/cli.mjs, dist/core/geoharness_wasm.js, dist/generator.mjs, generator/fonts,
+ * edge/negotiate.mjs, edge/probes.mjs.
+ */
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CORE_MODULE = join(HERE, 'core', 'geoharness_wasm.js');
 const EDGE_DIR = join(HERE, '..', 'edge');
+const GENERATOR = { script: join(HERE, 'generator.mjs'), fonts: join(HERE, '..', 'generator', 'fonts') };
 
 async function main(argv: string[]): Promise<number> {
   const io = nodeHostIO();
@@ -55,7 +59,7 @@ async function main(argv: string[]): Promise<number> {
   const inputs = readInputs(io.env);
   const cf = new CfClient({ http: io.http, token: inputs.apiToken, baseUrl: CLOUDFLARE_API, timeoutMs: CLOUDFLARE_TIMEOUT_MS });
   const state = command === 'run' ? {} : await loadState(io.fs, inputs.stateDir);
-  const ctx: StageContext = { io, core, inputs, cf, state, edgeDir: EDGE_DIR, lego: legoSourceFor(process.platform, process.arch) };
+  const ctx: StageContext = { io, core, inputs, cf, state, edgeDir: EDGE_DIR, generator: GENERATOR, lego: legoSourceFor(process.platform, process.arch) };
   if (command === 'run') await runAll(ctx);
   else await runStage(ctx, command);
   return 0;

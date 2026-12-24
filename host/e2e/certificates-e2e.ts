@@ -48,7 +48,7 @@ async function main(): Promise<void> {
   };
   const cf = new CfClient({ http: io.http, token: apiToken, baseUrl: 'https://api.cloudflare.com/client/v4', timeoutMs: 30_000 });
   const ctx: StageContext = {
-    io, core, inputs, cf, edgeDir: '', lego: legoSourceFor(process.platform, process.arch),
+    io, core, inputs, cf, edgeDir: '', generator: { script: '', fonts: '' }, lego: legoSourceFor(process.platform, process.arch),
     state: { config, build: { outputDir, notFoundHandling: '404-page' } },
   };
   await certificatesStage(ctx);

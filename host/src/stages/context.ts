@@ -1,3 +1,4 @@
+import type { GeneratorPaths } from '../adapters/types.js';
 import type { AdapterId } from '../adapters/ids.js';
 import type { BuildResult } from '../adapters/types.js';
 import type { Core } from '../core/core.js';
@@ -70,6 +71,8 @@ export interface StageContext {
   state: RunState;
   /** Absolute path of the action's edge/ directory (negotiate.mjs, probes.mjs), which generated Workers import. */
   edgeDir: string;
+  /** The shipped project-site generator (adapter project). */
+  generator: GeneratorPaths;
   /** The pinned lego for this platform; the certificates stage downloads it only to renew. */
   lego: LegoSource;
 }

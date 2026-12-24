@@ -1,0 +1,28 @@
+{
+  "density": "regular",
+  "hero": "code",
+  "mode": "light",
+  "motion": "none",
+  "palette": {
+    "accent": {
+      "dark": "#a5b4fc",
+      "light": "#4338ca"
+    },
+    "brand": {
+      "dark": "#f472b6",
+      "light": "#be185d"
+    },
+    "neutral": "warm"
+  },
+  "seed": 77003,
+  "shape": {
+    "border": "hairline",
+    "radius": "sharp"
+  },
+  "template": "gazette",
+  "texture": {
+    "field": "none",
+    "grain": "fine"
+  },
+  "type": "fraunces"
+}

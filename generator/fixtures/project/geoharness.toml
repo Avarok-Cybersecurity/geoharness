@@ -1,0 +1,48 @@
+# The fixture project's GeoHarness configuration: generator/fixtures/project is built, audited and
+# measured by Lighthouse once per template in CI (.github/workflows/generator.yml), never deployed.
+[site]
+origin = "https://quillpool.example"
+name = "quillpool"
+language = "en"
+
+[identity]
+kind = "person"
+name = "Thomas Braun"
+url = "https://thomaspbraun.com"
+sameAs = ["https://github.com/tbraun96", "https://x.com/tbraun96"]
+organization = { name = "Avarok", url = "https://avarok.net" }
+
+[contentSignal]
+search = true
+aiInput = true
+aiTrain = true
+
+[[bots]]
+group = "search"
+tokens = ["Googlebot", "Bingbot", "OAI-SearchBot", "Claude-SearchBot", "PerplexityBot"]
+allow = ["/"]
+
+[[bots]]
+group = "other"
+tokens = ["*"]
+allow = ["/"]
+
+[content]
+mainSelector = "main"
+
+[content.sources]
+"/" = ["README.md"]
+"/docs/" = ["docs/*.md"]
+"/docs/guide/" = ["docs/guide.md"]
+"/docs/compat/" = ["docs/compat.md"]
+
+[llms]
+summary = "quillpool is the sample project the GeoHarness site generator builds in its tests: a made-up worker pool with the interface of a made-up package."
+
+[[llms.sections]]
+title = "Project"
+routes = ["/"]
+
+[[llms.sections]]
+title = "Docs"
+routes = ["/docs/", "/docs/**"]

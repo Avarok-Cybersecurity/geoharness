@@ -34,5 +34,8 @@ export interface AdapterOptions {
   outputDir: string | undefined;
 }
 
+/** Where the shipped project-site generator and its vendored fonts are: dist/generator.mjs and generator/fonts. */
+export interface GeneratorPaths { script: string; fonts: string }
+
 /** Explicit ceiling for any site build step. */
 export const BUILD_TIMEOUT_MS = 30 * 60 * 1000;

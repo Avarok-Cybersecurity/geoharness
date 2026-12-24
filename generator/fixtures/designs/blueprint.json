@@ -1,0 +1,28 @@
+{
+  "density": "compact",
+  "hero": "logo",
+  "mode": "auto",
+  "motion": "subtle",
+  "palette": {
+    "accent": {
+      "dark": "#a5b4fc",
+      "light": "#4338ca"
+    },
+    "brand": {
+      "dark": "#f472b6",
+      "light": "#be185d"
+    },
+    "neutral": "cool"
+  },
+  "seed": 40961,
+  "shape": {
+    "border": "strong",
+    "radius": "sharp"
+  },
+  "template": "blueprint",
+  "texture": {
+    "field": "grid",
+    "grain": "none"
+  },
+  "type": "martian"
+}

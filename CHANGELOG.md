@@ -7,6 +7,19 @@ All notable changes to GeoHarness are documented here. The format follows
 
 ### Added
 
+- Project sites: the new adapter `project` builds a software project's site with a generator shipped in the action
+  (`generator/`, bundled as `dist/generator.mjs`), so a repository carries no copy of it and installs nothing. One
+  input, `site_design.template` in the repository's generated `.avarok/site.json`, picks one of four templates, each
+  its own layout: `aurora` (frosted glass tiles over a seeded field), `reeded` (a wall of fluted glass panes),
+  `gazette` (a broadsheet) and `blueprint` (a technical drawing). The design block also sets a seed, the first-visit
+  theme, an accent and a brand hue per theme, a neutral family, one of seven type pairings, the hero's lead object,
+  grain, the background field, glass blur, tint and pattern, corner radius, border weight, density and motion. Every
+  key is required; an unknown key or value fails with its dotted path, and nothing has a default. Text colours are
+  derived from the palette and measured (7:1 for body text, 4.5:1 on every surface, glass over the strongest point of
+  the field included); a palette that cannot hold them stops the build. Seventeen SIL OFL 1.1 faces are vendored with
+  their licences and local fallbacks measured to their metrics. `.github/workflows/generator.yml` builds the fixture
+  project in every template and holds each to the Lighthouse gate. See `docs/project-sites.md`.
+
 - Probe redirects (new required input `probe-redirect`: an https URL, or `off`). Scanners request paths such as
   `/.env`, `/.git/config`, `/.pypirc`, `/config.yml`, `/secrets.json` or `/wp-login.php` on every host. A path on the
   list in `edge/probes.mjs` (the one source: dotfiles and tool state, secrets and configuration files, keys, CMS and

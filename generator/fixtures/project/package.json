@@ -1,0 +1,11 @@
+{
+  "name": "quillpool",
+  "version": "0.3.0",
+  "private": true,
+  "license": "MIT OR Apache-2.0",
+  "description": "A sample worker pool: the fixture project the GeoHarness site generator builds in its tests.",
+  "homepage": "https://quillpool.example",
+  "repository": { "type": "git", "url": "git+https://github.com/Avarok-Cybersecurity/geoharness.git" },
+  "keywords": ["sample", "worker-pool"],
+  "engines": { "node": ">=20" }
+}
