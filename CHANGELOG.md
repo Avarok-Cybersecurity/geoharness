@@ -5,6 +5,13 @@ All notable changes to GeoHarness are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A site with probe redirects on could not issue its first certificate. `.pem` and `.key` are paths scanners probe,
+  so a site that serves no certificate yet answers the 302 to `probe-redirect` for them, not a 404, and the
+  certificates stage stopped on the unexpected status. That redirect now reads as "no certificate served", exactly as
+  a 404 does; a redirect to anywhere else, or from a site without `probe-redirect`, still stops the run.
+
 ### Added
 
 - Probe redirects (new required input `probe-redirect`: an https URL, or `off`). Scanners request paths such as

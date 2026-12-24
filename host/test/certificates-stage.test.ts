@@ -110,6 +110,23 @@ describe('certificates stage', () => {
     expect(await readdir(w.outputDir)).toEqual([]);
   });
 
+  it('with probe redirects on, the 302 to probe-redirect is "no certificate yet": the first one is issued', async () => {
+    const target = 'https://example.com/projects.json';
+    const w = await certWorld({ live: undefined, nowMs: end - 30 * DAY_MS, deploy: true, mode: 'auto', lego: { issue: fresh }, probe: { target, answers: target } });
+    await certificatesStage(w.ctx);
+    expect(await shipped(w.outputDir)).toEqual(fresh);
+    expect(w.ctx.state.certificates).toMatchObject([{ action: 'renewed', reason: 'missing' }]);
+  });
+
+  it('a redirect anywhere else, or one the site was not asked to make, still stops the run', async () => {
+    const target = 'https://example.com/projects.json';
+    const elsewhere = await certWorld({ live: undefined, nowMs: end, deploy: true, mode: 'auto', lego: { issue: fresh }, probe: { target, answers: 'https://example.com/login' } });
+    await expect(certificatesStage(elsewhere.ctx)).rejects.toThrow(/HTTP 302 to https:\/\/example\.com\/login/);
+    expect(elsewhere.proc.calls).toEqual([]);
+    const off = await certWorld({ live: undefined, nowMs: end, deploy: true, mode: 'auto', lego: { issue: fresh }, liveStatus: 302 });
+    await expect(certificatesStage(off.ctx)).rejects.toThrow(/HTTP 302/);
+  });
+
   it('a live status other than 200 or 404 stops the run instead of renewing', async () => {
     const w = await certWorld({ live, nowMs: end, deploy: true, mode: 'auto', lego: { issue: fresh }, liveStatus: 503 });
     await expect(certificatesStage(w.ctx)).rejects.toThrow(/HTTP 503/);
