@@ -31,12 +31,16 @@ export interface CertWorld { ctx: StageContext; proc: RecordingProc; outputDir: 
 
 export async function certWorld(o: {
   live: PairText | undefined; nowMs: number; deploy: boolean; mode: 'auto' | 'force'; lego: LegoBehaviour; liveStatus?: number;
+  /** The site has probe redirects on to `target` (the probe-redirect input) and answers an absent pair with a 302 to `answers`. */
+  probe?: { target: string; answers: string };
 }): Promise<CertWorld> {
   const outputDir = await tempDir('gh-cert-out-');
   const runnerTemp = await tempDir('gh-runner-');
   const serve = (body: string | undefined): HttpResponse =>
     o.liveStatus !== undefined ? { status: o.liveStatus, headers: {}, body: 'error' }
-      : body === undefined ? { status: 404, headers: {}, body: 'not found' } : { status: 200, headers: {}, body };
+      : body !== undefined ? { status: 200, headers: {}, body }
+        : o.probe === undefined ? { status: 404, headers: {}, body: 'not found' }
+          : { status: 302, headers: { location: o.probe.answers, 'x-robots-tag': 'noindex' }, body: '' };
   const http = {
     request: (req: { url: string }): Promise<HttpResponse> => {
       if (req.url === `${ORIGIN}/${CERT.path}.pem`) return Promise.resolve(serve(o.live?.pem));
@@ -56,7 +60,7 @@ export async function certWorld(o: {
   });
   const base = testIO({ http, env: { RUNNER_TEMP: runnerTemp }, proc });
   const io = { ...base, clock: { nowMs: () => o.nowMs, sleep: (ms: number) => base.clock.sleep(ms) } };
-  const inputs = makeInputs({ deploy: o.deploy, certificateRenewal: o.mode, apiToken: o.deploy ? 'test-token' : '' });
+  const inputs = makeInputs({ deploy: o.deploy, certificateRenewal: o.mode, apiToken: o.deploy ? 'test-token' : '', probeRedirect: o.probe?.target });
   const state = { config: { ...sampleConfig(ORIGIN), certificates: [CERT] }, build: { outputDir, notFoundHandling: '404-page' as const } };
   const ctx = makeContext({ io, core: fakeCore({ score: 90, blockingFails: false }), inputs, cfBaseUrl: 'http://127.0.0.1:9', state });
   ctx.lego = { kind: 'asset', url: LEGO_URL, sha256: createHash('sha256').update(ARCHIVE).digest('hex') };

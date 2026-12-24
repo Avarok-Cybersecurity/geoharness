@@ -16,6 +16,8 @@ import type { StageContext } from '../src/stages/context.js';
 
 const DOMAIN = 'local-e2e.geo.avarok.net';
 const ORIGIN = 'https://geo.avarok.net';
+// geo.avarok.net's own probe-redirect (.github/workflows/deploy.yml): how it answers for a pair it does not serve.
+const PROBE_REDIRECT = 'https://avarok.net/projects.json';
 
 function required(name: string): string {
   const v = process.env[name] ?? '';
@@ -41,7 +43,7 @@ async function main(): Promise<void> {
     apiToken, accountId: required('CLOUDFLARE_ACCOUNT_ID'), workspace: outputDir, sitePath: outputDir, adapter: 'static',
     buildCommand: undefined, outputDir, target: 'workers', projectName: 'geoharness-e2e', domains: ['geo.avarok.net'],
     lighthouse: false, lighthouseMaxUrls: undefined, geoMinScore: 0, optimizations: new Set(), deploy: true,
-    rollbackOnFailure: false, takeoverDns: undefined, certificateRenewal: 'auto', zoneRemoveHosts: [], probeRedirect: undefined, buildId: '0'.repeat(40),
+    rollbackOnFailure: false, takeoverDns: undefined, certificateRenewal: 'auto', zoneRemoveHosts: [], probeRedirect: PROBE_REDIRECT, buildId: '0'.repeat(40),
     stateDir: outputDir, summaryFile: '/dev/null', outputFile: '/dev/null',
   };
   const cf = new CfClient({ http: io.http, token: apiToken, baseUrl: 'https://api.cloudflare.com/client/v4', timeoutMs: 30_000 });
