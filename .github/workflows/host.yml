@@ -31,7 +31,11 @@ jobs:
         run: npm run lint
       - name: Tests
         run: npm test
-      - name: dist/cli.mjs is up to date
+      - name: Project-site generator tests (every template builds, schema, contrast across palettes)
+        run: npm run test:generator
+      - name: Vendored fonts are the pinned packages' files, each under the SIL OFL 1.1
+        run: npm run check:fonts
+      - name: dist/cli.mjs and dist/generator.mjs are up to date
         run: npm run check:dist
       - name: Generated README and site sections are current
         run: npm run check:docs

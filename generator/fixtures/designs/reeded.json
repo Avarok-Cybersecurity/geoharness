@@ -1,0 +1,33 @@
+{
+  "density": "regular",
+  "glass": {
+    "blur": "high",
+    "pattern": "reeded",
+    "tint": "smoke"
+  },
+  "hero": "number",
+  "mode": "dark",
+  "motion": "subtle",
+  "palette": {
+    "accent": {
+      "dark": "#a5b4fc",
+      "light": "#4338ca"
+    },
+    "brand": {
+      "dark": "#f472b6",
+      "light": "#be185d"
+    },
+    "neutral": "cool"
+  },
+  "seed": 1193046,
+  "shape": {
+    "border": "hairline",
+    "radius": "sharp"
+  },
+  "template": "reeded",
+  "texture": {
+    "field": "aurora",
+    "grain": "fine"
+  },
+  "type": "syne"
+}

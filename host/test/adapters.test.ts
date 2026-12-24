@@ -5,10 +5,13 @@ import type { AdapterOptions } from '../src/adapters/types.js';
 import { FIXTURES, noHttp, testIO } from './helpers/io.js';
 
 const io = testIO({ http: noHttp, env: {} });
+// Detection never runs the generator, so its paths are not read here.
+const generator = { script: '/unused/generator.mjs', fonts: '/unused/fonts' };
+const PROJECT = join(FIXTURES, '..', 'generator', 'fixtures', 'project');
 
 async function detectAll(fixture: string, extra: Partial<AdapterOptions> = {}): Promise<Record<string, number>> {
   const dir = join(FIXTURES, fixture);
-  const opts = { siteDir: dir, buildCommand: undefined, outputDir: undefined, tempDir: '/unused', ...extra };
+  const opts = { siteDir: dir, buildCommand: undefined, outputDir: undefined, tempDir: '/unused', generator, ...extra };
   const out: Record<string, number> = {};
   for (const a of createAdapters(opts)) out[a.id] = (await a.detect(dir, io)).confidence;
   return out;
@@ -16,7 +19,7 @@ async function detectAll(fixture: string, extra: Partial<AdapterOptions> = {}): 
 
 async function select(fixture: string, extra: Partial<AdapterOptions> = {}): Promise<string> {
   const dir = join(FIXTURES, fixture);
-  const adapters = createAdapters({ siteDir: dir, buildCommand: undefined, outputDir: undefined, tempDir: '/unused', ...extra });
+  const adapters = createAdapters({ siteDir: dir, buildCommand: undefined, outputDir: undefined, tempDir: '/unused', generator, ...extra });
   return (await selectAdapter(adapters, dir, io, 'auto')).adapter.id;
 }
 
@@ -25,6 +28,14 @@ describe('adapter detection over fixtures', () => {
     expect(await select('static', { outputDir: 'public' })).toBe('static');
     expect((await detectAll('static'))['static']).toBe(0);
     expect((await detectAll('static', { outputDir: 'public', buildCommand: 'x' }))['static']).toBe(0);
+  });
+
+  it('project: .avarok/site.json beside refresh.toml, and neither alone', async () => {
+    const adapters = createAdapters({ siteDir: PROJECT, buildCommand: undefined, outputDir: undefined, tempDir: '/unused', generator });
+    const picked = await selectAdapter(adapters, PROJECT, io, 'auto');
+    expect(picked.adapter.id).toBe('project');
+    expect(picked.detection.evidence).toEqual(['.avarok/site.json exists', 'refresh.toml exists']);
+    expect((await detectAll('command-python')).project).toBe(0);
   });
 
   it('command: build-command input wins for a plain python generator', async () => {
@@ -75,7 +86,7 @@ describe('adapter detection over fixtures', () => {
 
   it('the adapter input overrides detection, even a tie', async () => {
     const dir = join(FIXTURES, 'tie');
-    const adapters = createAdapters({ siteDir: dir, buildCommand: undefined, outputDir: 'out', tempDir: '/unused' });
+    const adapters = createAdapters({ siteDir: dir, buildCommand: undefined, outputDir: 'out', tempDir: '/unused', generator });
     expect((await selectAdapter(adapters, dir, io, 'make')).adapter.id).toBe('make');
   });
 

@@ -14,12 +14,12 @@ export default tseslint.config(
     },
   },
   {
-    // Repository tooling in plain JavaScript (docs generator, og renderer, site build): linted without types.
-    files: ['scripts/**/*.mjs', 'site/build.mjs'],
+    // Plain JavaScript (the project-site generator, docs generator, og renderer, site build): linted without types.
+    files: ['generator/**/*.mjs', 'scripts/**/*.mjs', 'site/build.mjs'],
     ...tseslint.configs.disableTypeChecked,
     languageOptions: {
       parserOptions: { project: false, projectService: false, program: null },
-      globals: { console: 'readonly', process: 'readonly', URL: 'readonly' },
+      globals: { console: 'readonly', process: 'readonly', URL: 'readonly', Buffer: 'readonly', document: 'readonly', FontFace: 'readonly', setImmediate: 'readonly' },
     },
   },
 );

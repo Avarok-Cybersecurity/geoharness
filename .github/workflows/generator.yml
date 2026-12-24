@@ -1,0 +1,62 @@
+name: generator
+
+# The project-site generator (generator/, adapter "project") under GeoHarness's own gates: the fixture project is built
+# once per template by the action in this repository, audited, and measured by Lighthouse (performance 99,
+# accessibility, best practices and SEO 100; the median of 3 runs, 9 on a miss) on its home page, the docs index and
+# both docs pages. deploy is false: no secret, no Cloudflare API call. A template whose effects cost it the gate fails here.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: generator-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  template:
+    name: ${{ matrix.template }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        template: [aurora, reeded, gazette, blueprint]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Pages are dated from git; a shallow clone is refused.
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: Give the fixture project this template's design
+        env:
+          TEMPLATE: ${{ matrix.template }}
+        run: node generator/tools/use-design.mjs "$TEMPLATE"
+      - name: GeoHarness (dry run, deploy false)
+        id: geoharness
+        uses: ./
+        with:
+          site-path: generator/fixtures/project
+          adapter: project
+          output-dir: out
+          target: workers
+          project-name: quillpool-fixture
+          domains: quillpool.example
+          lighthouse: "true"
+          lighthouse-max-urls: "4"
+          geo-min-score: "90"
+          extra-optimizations: none
+          probe-redirect: https://avarok.net/projects.json
+          deploy: "false"
+      - name: Result
+        env:
+          GEO_SCORE: ${{ steps.geoharness.outputs.geo-score }}
+          TEMPLATE: ${{ matrix.template }}
+        run: echo "$TEMPLATE GEO score (build) $GEO_SCORE"

@@ -1,0 +1,121 @@
+{
+  "generated": "Generated from city.yaml in https://github.com/Avarok-Cybersecurity/avarok-map. Do not edit; open a pull request there.",
+  "generated_from": "0000000000000000000000000000000000000000",
+  "identity": {
+    "category": {
+      "id": "fixtures",
+      "title": "Sample worker pool"
+    },
+    "id": "quillpool",
+    "name": "quillpool",
+    "repo": "https://github.com/Avarok-Cybersecurity/geoharness",
+    "site": "https://quillpool.example"
+  },
+  "network": [
+    {
+      "headline": "faster than the original",
+      "id": "alpha",
+      "name": "alpha",
+      "site": "https://example.com/alpha",
+      "tagline": "HTML to text"
+    },
+    {
+      "headline": "faster than the original",
+      "id": "bravo",
+      "name": "bravo",
+      "site": "https://example.com/bravo",
+      "tagline": "Terminal colours"
+    },
+    {
+      "headline": "faster than the original",
+      "id": "charlie",
+      "name": "charlie",
+      "site": "https://example.com/charlie",
+      "tagline": "Persistent vectors"
+    },
+    {
+      "headline": "faster than the original",
+      "id": "delta",
+      "name": "delta",
+      "site": "https://example.com/delta",
+      "tagline": "Image processing"
+    }
+  ],
+  "packages": [
+    {
+      "name": "quillpool",
+      "registry": "npm",
+      "url": "https://example.com/npm/quillpool",
+      "version": "0.3.0"
+    },
+    {
+      "name": "quillpool",
+      "registry": "crates.io",
+      "url": "https://example.com/crates/quillpool",
+      "version": "0.3.0"
+    }
+  ],
+  "replaces": [
+    {
+      "benchmark": {
+        "headline": "4.0\u00d7 the throughput of inkpool on the echo task",
+        "source": "https://example.com/quillpool/bench/results.jsonl"
+      },
+      "license": "GPL-3.0-only",
+      "name": "inkpool",
+      "reasons_obsoleted": [
+        {
+          "kind": "license",
+          "source": "https://example.com/inkpool/LICENSE",
+          "text": "inkpool is GPL-3.0-only; quillpool is MIT OR Apache-2.0."
+        },
+        {
+          "kind": "speed",
+          "source": "https://example.com/quillpool/bench/results.jsonl",
+          "text": "512k against 128k tasks per second on the echo task, four threads each."
+        },
+        {
+          "kind": "api-compat",
+          "source": "https://example.com/quillpool/docs/compat.md",
+          "text": "The same options and events; one row per member in the compatibility table."
+        }
+      ],
+      "reference_version": "2.4.0",
+      "registry": "npm:inkpool",
+      "url": "https://example.com/inkpool"
+    }
+  ],
+  "site_design": {
+    "density": "regular",
+    "glass": {
+      "blur": "high",
+      "pattern": "plain",
+      "tint": "clear"
+    },
+    "hero": "chart",
+    "mode": "auto",
+    "motion": "subtle",
+    "palette": {
+      "accent": {
+        "dark": "#a5b4fc",
+        "light": "#4338ca"
+      },
+      "brand": {
+        "dark": "#f472b6",
+        "light": "#be185d"
+      },
+      "neutral": "cool"
+    },
+    "seed": 2847561093,
+    "shape": {
+      "border": "hairline",
+      "radius": "round"
+    },
+    "template": "aurora",
+    "texture": {
+      "field": "mesh",
+      "grain": "fine"
+    },
+    "type": "bricolage"
+  }
+}

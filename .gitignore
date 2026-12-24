@@ -3,3 +3,6 @@ node_modules/
 .DS_Store
 /dist-site/
 *.log
+
+# The fixture project site, built by CI and by generator/tools/preview.mjs.
+generator/fixtures/project/out/

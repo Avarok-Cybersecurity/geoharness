@@ -23,5 +23,5 @@ export function makeContext(o: { io: HostIO; core: Core; inputs: Inputs; cfBaseU
   const cf = new CfClient({ http: o.io.http, token: o.inputs.apiToken, baseUrl: o.cfBaseUrl, timeoutMs: 5000 });
   // No lego unless a test supplies one (with the sha256 of its stand-in archive): nothing may download it by accident.
   const lego = { kind: 'unsupported', reason: 'no lego in this test' } as const;
-  return { io: o.io, core: o.core, inputs: o.inputs, cf, state: o.state, edgeDir: '/action/edge', lego };
+  return { io: o.io, core: o.core, inputs: o.inputs, cf, state: o.state, edgeDir: '/action/edge', generator: { script: '/action/dist/generator.mjs', fonts: '/action/generator/fonts' }, lego };
 }

@@ -1,0 +1,77 @@
+# The fixture project's generator settings; docs/project-sites.md explains every key.
+contact = "contact@avarok.net"
+docsDirs = ["docs"]
+docsDescription = "The {name} documentation: a guide and compatibility with {replaces.name} {replaces.version}."
+homeCards = ["How it works", "What this does not prove"]
+
+[software]
+programmingLanguage = ["JavaScript"]
+applicationSubCategory = "Node.js library"
+
+[hero]
+headline = "A drop-in for {replaces.name}, {stat1} the throughput."
+lede = "A sample worker pool with the interface of {replaces.name} 2.4.0: the same options, the same events, one line to migrate."
+actions = [
+  { label = "Get started", href = "/#quick-start" },
+  { label = "See the benchmarks", href = "/#benchmarks" },
+]
+migration = [
+  "// migrating is one line",
+  "- import { Pool } from 'inkpool';",
+  "+ import { Pool } from 'quillpool';",
+  "",
+  "const pool = new Pool({ filename });",
+]
+
+[[stats]]
+label = "throughput vs inkpool"
+sub = "{ours} vs {theirs} tasks/s · echo · 4 threads"
+from = { file = "bench/results.jsonl", key = "impl", where = { workload = "echo" }, metric = "tasksPerSec", ours = "quillpool", theirs = "inkpool", better = "higher" }
+
+[[stats]]
+label = "lower p50 latency"
+sub = "{ours} vs {theirs} µs per round trip"
+from = { file = "bench/results.jsonl", key = "impl", where = { workload = "latency" }, metric = "p50us", ours = "quillpool", theirs = "inkpool", better = "lower" }
+
+[[stats]]
+label = "on inkpool's own suite"
+sub = "120 tests, unmodified"
+value = "0 fail"
+
+[bench]
+file = "bench/results.jsonl"
+key = "impl"
+where = { workload = "echo" }
+metric = "tasksPerSec"
+title = "Throughput, echo task, 4 threads"
+caption = "Median of {runs} runs on a {cpu}. Sample data for the generator's tests."
+unit = "tasks per second, higher is better"
+rows = [
+  { match = "quillpool", label = "quillpool 0.3.0", ours = true },
+  { match = "otherpool", label = "otherpool 1.2.0", ours = false },
+  { match = "inkpool", label = "inkpool 2.4.0", ours = false },
+]
+
+[[features]]
+title = "One line to migrate"
+text = "Change the import; every option and event keeps its name."
+
+[[features]]
+title = "Work stealing"
+text = "An idle worker takes tasks from its neighbours, so one slow task holds up nothing else."
+
+[[features]]
+title = "One shared buffer"
+text = "Queues and accounting live in shared memory; a task crosses no copy on its way to a worker."
+
+[[nav]]
+label = "Docs"
+href = "/docs/"
+
+[[nav]]
+label = "Benchmarks"
+href = "/#benchmarks"
+
+[[nav]]
+label = "GitHub"
+href = "{repo}"

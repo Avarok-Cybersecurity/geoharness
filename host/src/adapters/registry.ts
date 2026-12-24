@@ -3,16 +3,17 @@ import { commandAdapter } from './command.js';
 import type { AdapterId } from './ids.js';
 import { makeAdapter } from './make.js';
 import { npmAdapter } from './npm.js';
+import { projectAdapter } from './project.js';
 import { pythonAdapter } from './python.js';
 import { staticAdapter } from './static.js';
 import { sveltekitStaticAdapter } from './sveltekit.js';
-import type { Adapter, AdapterOptions, Detection } from './types.js';
+import type { Adapter, AdapterOptions, Detection, GeneratorPaths } from './types.js';
 import { vitePrerenderAdapter } from './vite-prerender.js';
 import { workerAssetsAdapter } from './worker-assets.js';
 
-export function createAdapters(opts: AdapterOptions & { tempDir: string }): Adapter[] {
+export function createAdapters(opts: AdapterOptions & { tempDir: string; generator: GeneratorPaths }): Adapter[] {
   return [
-    workerAssetsAdapter(opts), sveltekitStaticAdapter(opts), vitePrerenderAdapter(opts), commandAdapter(opts),
+    workerAssetsAdapter(opts), sveltekitStaticAdapter(opts), vitePrerenderAdapter(opts), projectAdapter(opts), commandAdapter(opts),
     pythonAdapter(opts), npmAdapter(opts), makeAdapter(opts), staticAdapter(opts),
   ];
 }
