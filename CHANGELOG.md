@@ -7,6 +7,17 @@ All notable changes to GeoHarness are documented here. The format follows
 
 ### Added
 
+- Probe redirects (new required input `probe-redirect`: an https URL, or `off`). Scanners request paths such as
+  `/.env`, `/.git/config`, `/.pypirc`, `/config.yml`, `/secrets.json` or `/wp-login.php` on every host. A path on the
+  list in `edge/probes.mjs` (the one source: dotfiles and tool state, secrets and configuration files, keys, CMS and
+  server endpoints, dumps and backups) that the site does not serve now answers a 302 to `probe-redirect` with
+  `X-Robots-Tag: noindex`. A real file is never shadowed (the assets are asked first, and only their 404 is replaced),
+  `.well-known/` never matches, and any other unknown path keeps its real 404, so there are no soft 404s. The generated
+  Worker gains a small script that runs only for those paths (`assets.run_worker_first`, derived from the same list,
+  54 of the 100 entries allowed); the negotiate fallback composes with it. The new check `probes.served` runs on the
+  pre-deploy local server and after deploy: `/.env` must answer the 302 with noindex, and an unknown path a 404. The
+  pages target, a repo-owned wrangler config and a single-page application must set `off`.
+
 - Certificate renewal: `[[certificates]]` in geoharness.toml names a TLS pair the site serves as `<path>.pem` and
   `<path>.key` (`domain`, `path`, `renewWithinDays`, `keyType`, `acmeDirectory`, `acmeEmail`, all required). A new
   `certificates` stage, between build and process, keeps the live pair byte for byte while it has more than

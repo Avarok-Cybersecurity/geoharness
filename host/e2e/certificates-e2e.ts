@@ -41,12 +41,12 @@ async function main(): Promise<void> {
     apiToken, accountId: required('CLOUDFLARE_ACCOUNT_ID'), workspace: outputDir, sitePath: outputDir, adapter: 'static',
     buildCommand: undefined, outputDir, target: 'workers', projectName: 'geoharness-e2e', domains: ['geo.avarok.net'],
     lighthouse: false, lighthouseMaxUrls: undefined, geoMinScore: 0, optimizations: new Set(), deploy: true,
-    rollbackOnFailure: false, takeoverDns: undefined, certificateRenewal: 'auto', zoneRemoveHosts: [], buildId: '0'.repeat(40),
+    rollbackOnFailure: false, takeoverDns: undefined, certificateRenewal: 'auto', zoneRemoveHosts: [], probeRedirect: undefined, buildId: '0'.repeat(40),
     stateDir: outputDir, summaryFile: '/dev/null', outputFile: '/dev/null',
   };
   const cf = new CfClient({ http: io.http, token: apiToken, baseUrl: 'https://api.cloudflare.com/client/v4', timeoutMs: 30_000 });
   const ctx: StageContext = {
-    io, core, inputs, cf, negotiateModule: '', lego: legoSourceFor(process.platform, process.arch),
+    io, core, inputs, cf, edgeDir: '', lego: legoSourceFor(process.platform, process.arch),
     state: { config, build: { outputDir, notFoundHandling: '404-page' } },
   };
   await certificatesStage(ctx);

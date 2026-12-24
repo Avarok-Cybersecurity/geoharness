@@ -68,8 +68,8 @@ export interface StageContext {
   inputs: Inputs;
   cf: CfClient;
   state: RunState;
-  /** Absolute path of edge/negotiate.mjs shipped with the action. */
-  negotiateModule: string;
+  /** Absolute path of the action's edge/ directory (negotiate.mjs, probes.mjs), which generated Workers import. */
+  edgeDir: string;
   /** The pinned lego for this platform; the certificates stage downloads it only to renew. */
   lego: LegoSource;
 }

@@ -12,9 +12,12 @@ export interface GeneratedWorker {
   outputDir: string;
   domains: string[];
   notFoundHandling: NotFoundHandling;
-  /** Present in negotiate-worker mode: the entry that runs edge/negotiate.mjs before assets. */
-  main: string | undefined;
+  /** Present when a Worker runs before the assets (negotiate fallback, probe redirects); absent: assets only. */
+  script: WorkerScript | undefined;
 }
+
+/** The generated Worker entry, and the paths it runs for: every path, or only those matching the patterns. */
+export interface WorkerScript { main: string; runWorkerFirst: true | string[] }
 
 /** wrangler.json for an assets-only Worker (or the negotiate fallback) on Custom Domains. */
 export function generateWranglerConfig(w: GeneratedWorker): Record<string, unknown> {
@@ -30,23 +33,27 @@ export function generateWranglerConfig(w: GeneratedWorker): Record<string, unkno
     routes: w.domains.map((pattern) => ({ pattern, custom_domain: true })),
     assets,
   };
-  if (w.main !== undefined) {
-    config.main = w.main;
+  if (w.script !== undefined) {
+    config.main = w.script.main;
     assets.binding = 'ASSETS';
-    assets.run_worker_first = true;
+    assets.run_worker_first = w.script.runWorkerFirst;
   }
   return config;
 }
 
-export function negotiateEntry(negotiateModule: string): string {
-  return [
-    `import { negotiate, varyAccept } from ${JSON.stringify(negotiateModule)};`,
-    '',
-    'export default {',
-    '  async fetch(request, env) {',
-    '    return (await negotiate(request, env)) ?? varyAccept(await env.ASSETS.fetch(request));',
-    '  },',
-    '};',
-    '',
-  ].join('\n');
+/** What the generated Worker does before (negotiate) and after (probe redirect) asking the assets. */
+export interface EntryParts { negotiateModule: string | undefined; probes: { module: string; target: string } | undefined }
+
+export function workerEntry(parts: EntryParts): string {
+  const { negotiateModule, probes } = parts;
+  if (negotiateModule === undefined && probes === undefined) throw new Error('a generated Worker needs negotiation or probe redirects');
+  const lines: string[] = [];
+  if (negotiateModule !== undefined) lines.push(`import { negotiate, varyAccept } from ${JSON.stringify(negotiateModule)};`);
+  if (probes !== undefined) lines.push(`import { probeResponse } from ${JSON.stringify(probes.module)};`, '', `const PROBE_TARGET = ${JSON.stringify(probes.target)};`);
+  const assets = negotiateModule === undefined ? 'await env.ASSETS.fetch(request)' : 'varyAccept(await env.ASSETS.fetch(request))';
+  const served = probes === undefined ? assets : `probeResponse(request, ${assets}, PROBE_TARGET)`;
+  lines.push('', 'export default {', '  async fetch(request, env) {');
+  if (negotiateModule !== undefined) lines.push('    const twin = await negotiate(request, env);', '    if (twin !== null) return twin;');
+  lines.push(`    return ${served};`, '  },', '};', '');
+  return lines.join('\n');
 }

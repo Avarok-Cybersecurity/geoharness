@@ -3,6 +3,7 @@ import { LIGHTHOUSE_RULE, lighthouseUrls } from '../lib/lighthouse-rc.js';
 import { need, type StageContext } from './context.js';
 import { withLocalServer } from './local-server.js';
 import { describeFailures, runLighthouse } from './lighthouse-run.js';
+import { probeFailures } from './probes-live.js';
 
 /** The sitemap's first `lighthouse-max-urls` processed pages, on `origin`. */
 export async function auditedUrls(ctx: StageContext, origin: string): Promise<string[]> {
@@ -18,7 +19,8 @@ export async function auditedUrls(ctx: StageContext, origin: string): Promise<st
 
 /**
  * Pre-deploy gate: Lighthouse against the processed output served by wrangler locally, with the deploy's own
- * config, so headers (CSP included), redirects and 404 handling are what production will serve.
+ * config, so headers (CSP included), redirects and 404 handling are what production will serve. `probes.served` runs
+ * on the same server first.
  */
 export async function lighthouseStage(ctx: StageContext): Promise<void> {
   if (!ctx.inputs.lighthouse) {
@@ -27,7 +29,11 @@ export async function lighthouseStage(ctx: StageContext): Promise<void> {
     return;
   }
   const paths = await auditedUrls(ctx, '');
-  const result = await withLocalServer(ctx, paths[0] ?? '/', (origin) => runLighthouse(ctx, paths.map((p) => `${origin}${p}`), 'local'));
+  const { result, probes } = await withLocalServer(ctx, paths[0] ?? '/', async (origin) => ({
+    probes: await probeFailures(ctx, origin),
+    result: await runLighthouse(ctx, paths.map((p) => `${origin}${p}`), 'local'),
+  }));
+  if (probes.length > 0) throw new Error(`probe redirects are wrong on the local server:\n  - ${probes.join('\n  - ')}`);
   ctx.state.lighthouse = { skipped: false, urls: result.urls, links: result.links, failures: result.failures, medians: result.medians };
   if (!result.passed) {
     throw new Error(`Lighthouse gate failed: every category must reach its minimum (${LIGHTHOUSE_RULE}):\n  - ${describeFailures(result)}`);
