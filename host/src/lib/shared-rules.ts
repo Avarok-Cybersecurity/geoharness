@@ -1,6 +1,7 @@
 import type { RewriteRule } from '../core/types-index.js';
 import type { CfRule } from '../io/cloudflare/rulesets.js';
 import { canonicalJson, isObject } from './json.js';
+import { coverageOf, type LegacyOf, type RuleFamily, type RuleKind, type SharedOf } from './shared-plan.js';
 
 /**
  * Description prefix of the URL Rewrite rules that every GeoHarness site on a zone shares. `*` is not a host name,
@@ -13,16 +14,35 @@ export const SHARED_TAG = 'geoharness:*';
  * One kind of markdown-twin rule, without its host guard: `tail` is everything after the guard's `<host clause> and `,
  * so a per-host rule `(http.host eq "a" and T` and the shared rule `(http.host in {"a" "b"} and T` have the same kind.
  */
-export interface RuleKind { label: string; tail: string; pathExpression: string }
-export interface SharedRule extends RuleKind { id: string; hosts: string[] }
+export interface RewriteKind extends RuleKind { tail: string; pathExpression: string }
+export type SharedRule = SharedOf<RewriteKind>;
 /** A per-host rule as GeoHarness before shared rules wrote it (`geoharness:<host> <label>`, guarded by `http.host eq`). */
-export interface LegacyRule extends RuleKind { id: string; host: string }
+export type LegacyRule = LegacyOf<RewriteKind>;
 
 const HOST = '[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?';
-const SHARED_EXPR = new RegExp(`^\\(http\\.host in \\{("${HOST}"(?: "${HOST}")*)\\} and (.+)$`, 's');
+/** `"a" "b"` as in `http.host in {"a" "b"}`; capture it and read it back with `parseHostList`. */
+export const HOST_LIST = `"${HOST}"(?: "${HOST}")*`;
+const SHARED_EXPR = new RegExp(`^\\(http\\.host in \\{(${HOST_LIST})\\} and (.+)$`, 's');
 const LEGACY_DESC = new RegExp(`^geoharness:(${HOST}) (.+)$`, 's');
 
-export function kindKey(k: RuleKind): string {
+/** The hosts of an `http.host in {...}` set, sorted and de-duplicated so the same set always renders the same text. */
+export function renderHostList(hosts: Iterable<string>, label: string): string {
+  const set = [...new Set(hosts)].sort();
+  if (set.length === 0) throw new Error(`shared rule "${label}" needs at least one host`);
+  return set.map((h) => `"${h}"`).join(' ');
+}
+
+export function parseHostList(list: string): string[] {
+  return list.split(' ').map((h) => h.slice(1, -1));
+}
+
+/** The owner host and label of a `geoharness:<host> <label>` description; undefined for any other. */
+export function legacyDescription(description: unknown): { owner: string; label: string } | undefined {
+  const d = typeof description === 'string' ? LEGACY_DESC.exec(description) : null;
+  return d === null ? undefined : { owner: d[1] ?? '', label: d[2] ?? '' };
+}
+
+export function kindKey(k: RewriteKind): string {
   return canonicalJson({ tail: k.tail, path: k.pathExpression });
 }
 
@@ -31,7 +51,7 @@ function legacyPrefix(host: string): string {
 }
 
 /** The host-free kind of a rule the core rendered for `host` (contract: guarded by `http.host eq "<host>"`). */
-export function kindOfCoreRule(r: RewriteRule, host: string): RuleKind {
+export function kindOfCoreRule(r: RewriteRule, host: string): RewriteKind {
   const desc = `geoharness:${host} `;
   const prefix = legacyPrefix(host);
   if (!r.description.startsWith(desc) || !r.expression.startsWith(prefix)) {
@@ -41,12 +61,10 @@ export function kindOfCoreRule(r: RewriteRule, host: string): RuleKind {
 }
 
 /** The shared rule of `kind` for `hosts`, sorted so that the same set always renders the same expression. */
-export function renderShared(kind: RuleKind, hosts: Iterable<string>): CfRule {
-  const set = [...new Set(hosts)].sort();
-  if (set.length === 0) throw new Error(`shared rule "${kind.label}" needs at least one host`);
+export function renderShared(kind: RewriteKind, hosts: Iterable<string>): CfRule {
   return {
     description: `${SHARED_TAG} ${kind.label}`,
-    expression: `(http.host in {${set.map((h) => `"${h}"`).join(' ')}} and ${kind.tail}`,
+    expression: `(http.host in {${renderHostList(hosts, kind.label)}} and ${kind.tail}`,
     action: 'rewrite',
     action_parameters: { uri: { path: { expression: kind.pathExpression } } },
     enabled: true,
@@ -81,36 +99,25 @@ export function parseShared(rule: CfRule): SharedRule | undefined {
       'GeoHarness writes (an enabled rewrite of the path, guarded by http.host in {...}); it was edited outside GeoHarness. ' +
       'Restore it or delete it, then rerun. Nothing was changed.');
   }
-  const hosts = (m[1] ?? '').split(' ').map((h) => h.slice(1, -1));
+  const hosts = parseHostList(m[1] ?? '');
   const label = String(rule.description).slice(SHARED_TAG.length + 1);
   return { id: rule.id, hosts, label, tail: m[2] ?? '', pathExpression };
 }
 
 /** undefined unless the rule is exactly a per-host markdown-twin rule of an earlier GeoHarness version. */
 export function parseLegacy(rule: CfRule): LegacyRule | undefined {
-  const d = typeof rule.description === 'string' ? LEGACY_DESC.exec(rule.description) : null;
-  if (d === null || typeof rule.id !== 'string' || typeof rule.expression !== 'string') return undefined;
-  const host = d[1] ?? '';
-  const prefix = legacyPrefix(host);
+  const d = legacyDescription(rule.description);
+  if (d === undefined || typeof rule.id !== 'string' || typeof rule.expression !== 'string') return undefined;
+  const prefix = legacyPrefix(d.owner);
   const pathExpression = ownShapePath(rule);
   if (!rule.expression.startsWith(prefix) || pathExpression === undefined) return undefined;
-  return { id: rule.id, host, label: d[2] ?? '', tail: rule.expression.slice(prefix.length), pathExpression };
+  return { id: rule.id, owner: d.owner, hosts: [d.owner], label: d.label, tail: rule.expression.slice(prefix.length), pathExpression };
 }
 
-/** Which hosts each kind of rule serves on the zone, from shared and per-host rules alike. */
+/** The zone's shared URL Rewrite rules (phase http_request_transform), one per markdown-twin kind. */
+export const REWRITE_RULES: RuleFamily<RewriteKind> = { key: kindKey, render: renderShared, parseShared, parseLegacy };
+
+/** Which hosts each kind of URL Rewrite rule serves on the zone, from shared and per-host rules alike. */
 export function coverage(rules: readonly CfRule[]): Map<string, Set<string>> {
-  const out = new Map<string, Set<string>>();
-  const add = (k: RuleKind, hosts: readonly string[]): void => {
-    const key = kindKey(k);
-    const set = out.get(key) ?? new Set<string>();
-    for (const h of hosts) set.add(h);
-    out.set(key, set);
-  };
-  for (const r of rules) {
-    const shared = parseShared(r);
-    if (shared !== undefined) { add(shared, shared.hosts); continue; }
-    const legacy = parseLegacy(r);
-    if (legacy !== undefined) add(legacy, [legacy.host]);
-  }
-  return out;
+  return coverageOf(REWRITE_RULES, rules);
 }

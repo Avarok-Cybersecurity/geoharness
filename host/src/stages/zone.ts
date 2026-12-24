@@ -1,7 +1,6 @@
 import { listWorkerDomains } from '../io/cloudflare/workers-domains.js';
 import { ruleBudgetProblem } from '../lib/rule-budget.js';
-import { ruleTag } from '../lib/tagged-rules.js';
-import { need, primaryHost, type StageContext } from './context.js';
+import { need, type StageContext } from './context.js';
 import { applyOptimizations } from './zone-settings.js';
 import { planZoneRules, writeZoneRules } from './zone-rules.js';
 
@@ -28,7 +27,6 @@ async function checkCustomDomains(ctx: StageContext): Promise<void> {
 }
 
 export async function zoneStage(ctx: StageContext): Promise<void> {
-  const config = need(ctx.state, 'config', 'zone');
   const access = need(ctx.state, 'access', 'zone');
   const processed = need(ctx.state, 'processed', 'zone');
   const built = need(ctx.state, 'build', 'zone');
@@ -40,7 +38,6 @@ export async function zoneStage(ctx: StageContext): Promise<void> {
     return;
   }
   changes.push(...await writeZoneRules(ctx, access.zone, processed.rewriteRules));
-  const target = { zoneId: access.zone.id, hosts: ctx.inputs.domains, tag: ruleTag(primaryHost(config)) };
-  changes.push(...await applyOptimizations(ctx, target, access.optimizations));
+  changes.push(...await applyOptimizations(ctx, { zone: access.zone, hosts: ctx.inputs.domains }, access.optimizations));
   ctx.io.log.info(changes.length === 0 ? 'zone: already configured, no changes' : `zone changes:\n  ${changes.join('\n  ')}`);
 }

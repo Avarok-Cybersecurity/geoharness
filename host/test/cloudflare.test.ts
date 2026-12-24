@@ -1,14 +1,17 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CfClient, CloudflareApiError } from '../src/io/cloudflare/client.js';
-import { getEntrypointRules } from '../src/io/cloudflare/rulesets.js';
+import { getEntrypointRules, type CfRule } from '../src/io/cloudflare/rulesets.js';
 import { findZoneForHost, zoneCandidates } from '../src/io/cloudflare/zones.js';
 import { nodeHttp } from '../src/io/node/http.js';
-import { isTagged, planTaggedRules } from '../src/lib/tagged-rules.js';
+import { isTagged } from '../src/lib/tagged-rules.js';
 import { zoneStage } from '../src/stages/zone.js';
 import { mutations, startFakeCf, type FakeCf } from './helpers/cf-server.js';
 import { ACCOUNT, makeContext, makeInputs } from './helpers/context.js';
 import { fakeCore, sampleConfig } from './helpers/fake-core.js';
 import { testIO } from './helpers/io.js';
+import { REPO } from './helpers/real-core.js';
 
 const ZONE = { id: 'zone1', name: 'example.com' };
 const FOREIGN = {
@@ -102,6 +105,21 @@ describe('zone stage against the recording Cloudflare API', () => {
     expect(mutations(cf.requests)).toEqual([]);
   });
 
+  it('adds an eleventh site to a zone holding ten per-host compression rules (its limit) by merging them into one', async () => {
+    const live = JSON.parse(readFileSync(join(REPO, 'fixtures', 'zone', 'avarok-net-compression-2026-12-24.json'), 'utf8')) as CfRule[];
+    cf = await startFakeCf({ zones: [ZONE], workerDomains: domains, rulesets: { 'zone1:http_response_compression': live } });
+    await zoneRun(cf);
+    const writes = mutations(cf.requests).filter((r) => r.path.includes('http_response_compression'));
+    expect(writes.map((r) => r.method)).toEqual(['PATCH', ...Array<string>(9).fill('DELETE')]);
+    const zstd = cf.state.rulesets['zone1:http_response_compression'] ?? [];
+    expect(zstd.map((r) => [r.id, r.description])).toEqual([[live[0]?.id, 'geoharness:* zstd']]);
+    expect(zstd[0]?.action_parameters).toEqual(live[0]?.action_parameters);
+    expect(String(zstd[0]?.expression)).toMatch(/^\(http\.host in \{"avarok\.net" "geo\.avarok\.net" "geo\.example\.com" .* "www\.avarok\.net"\}\)$/);
+    cf.requests.length = 0;
+    await zoneRun(cf);
+    expect(mutations(cf.requests)).toEqual([]);
+  });
+
   it('fails when a domain is not attached to the Worker after deploy', async () => {
     cf = await startFakeCf({ zones: [ZONE], workerDomains: [] });
     await expect(zoneRun(cf)).rejects.toThrow(/not a Custom Domain of Worker geo-site/);
@@ -130,27 +148,12 @@ describe('Cloudflare client', () => {
   });
 });
 
-describe('tagged rule planning', () => {
+describe('rule tags', () => {
   it('only owns its exact host', () => {
     expect(isTagged('geoharness:geo.example.com dir', 'geoharness:geo.example.com')).toBe(true);
     expect(isTagged('geoharness:geo.example.com', 'geoharness:geo.example.com')).toBe(true);
     expect(isTagged('geoharness:geo.example.com.evil dir', 'geoharness:geo.example.com')).toBe(false);
     expect(isTagged('geoharness:geo.example.comx', 'geoharness:geo.example.com')).toBe(false);
     expect(isTagged(undefined, 'geoharness:geo.example.com')).toBe(false);
-  });
-
-  it('refuses to write an untagged rule', () => {
-    expect(() => planTaggedRules([], [{ description: 'mine' }], ['geoharness:a.com'])).toThrow(/not tagged/);
-  });
-
-  it('plans nothing for an absent entrypoint with nothing to write', () => {
-    expect(planTaggedRules(undefined, [], ['geoharness:a.com']).changed).toBe(false);
-  });
-
-  it('owns the rules of every tag it is given and keeps the rest in place', () => {
-    const plan = planTaggedRules([{ description: 'x' }, { description: 'geoharness:a.com 1' }, { description: 'geoharness:b.com 1' }],
-      [{ description: 'geoharness:a.com 2' }, { description: 'geoharness:b.com 2' }], ['geoharness:a.com', 'geoharness:b.com']);
-    expect(plan.rules.map((r) => r.description)).toEqual(['x', 'geoharness:a.com 2', 'geoharness:b.com 2']);
-    expect([plan.added, plan.removed]).toEqual([2, 2]);
   });
 });
