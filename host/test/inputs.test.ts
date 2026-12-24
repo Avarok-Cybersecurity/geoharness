@@ -8,6 +8,7 @@ const BASE: Record<string, string> = {
   INPUT_CLOUDFLARE_API_TOKEN: 't', INPUT_CLOUDFLARE_ACCOUNT_ID: ACCOUNT, INPUT_SITE_PATH: 'site', INPUT_ADAPTER: 'auto',
   INPUT_TARGET: 'workers', INPUT_PROJECT_NAME: 'geo-site', INPUT_DOMAINS: 'geo.example.com\nwww.example.com\n',
   INPUT_LIGHTHOUSE: 'true', INPUT_LIGHTHOUSE_MAX_URLS: '5', INPUT_GEO_MIN_SCORE: '80', INPUT_EXTRA_OPTIMIZATIONS: 'all -rocket_loader',
+  INPUT_PROBE_REDIRECT: 'https://example.com/projects.json',
   INPUT_DEPLOY: 'true', INPUT_ROLLBACK_ON_FAILURE: 'true', INPUT_RAG: 'false', GITHUB_WORKSPACE: '/w', GITHUB_SHA: SHA, GEOHARNESS_STATE_DIR: '/tmp/gh',
   GITHUB_STEP_SUMMARY: '/tmp/gh/summary.md', GITHUB_OUTPUT: '/tmp/gh/output.txt',
 };
@@ -33,6 +34,17 @@ describe('inputs', () => {
 
   it('extra-optimizations has no default: the settings are zone-wide, so each site must state them', () => {
     expect(() => read({ INPUT_EXTRA_OPTIMIZATIONS: '' })).toThrow(/extra-optimizations is required/);
+  });
+
+  it('probe-redirect has no default: an https URL, or off', () => {
+    expect(read({}).probeRedirect).toBe('https://example.com/projects.json');
+    expect(read({ INPUT_PROBE_REDIRECT: 'off' }).probeRedirect).toBeUndefined();
+    expect(() => read({ INPUT_PROBE_REDIRECT: '' })).toThrow(/probe-redirect is required/);
+    for (const bad of ['http://example.com/p.json', '/projects.json', 'https://user:pw@example.com/', 'javascript:alert(1)']) {
+      expect(() => read({ INPUT_PROBE_REDIRECT: bad }), bad).toThrow(/probe-redirect must be an absolute https URL/);
+    }
+    expect(() => read({ INPUT_TARGET: 'pages' })).toThrow(/probe-redirect applies only to target workers/);
+    expect(read({ INPUT_TARGET: 'pages', INPUT_PROBE_REDIRECT: 'off' }).probeRedirect).toBeUndefined();
   });
 
   it('a dry run (deploy: false) needs no Cloudflare credentials; a deploy does', () => {

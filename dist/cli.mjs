@@ -310,6 +310,14 @@ ${problems.map((p) => `  - ${p}`).join("\n")}`);
 };
 var HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 var PROJECT = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+function isHttpsUrl(s) {
+  try {
+    const u = new URL(s);
+    return u.protocol === "https:" && u.hostname !== "" && u.username === "" && u.password === "" && u.href === s;
+  } catch {
+    return false;
+  }
+}
 var ACCOUNT = /^[0-9a-f]{32}$/;
 var SHA = /^[0-9a-f]{40}$/;
 function isAdapterId(s) {
@@ -372,6 +380,10 @@ function readInputs(env) {
     if (!HOSTNAME.test(d)) problems.push(`zone-remove-hosts: "${d}" is not a host name`);
     if (domains.includes(d)) problems.push(`zone-remove-hosts: "${d}" is one of domains; a deploy cannot remove its own host`);
   }
+  const probeRaw = required("probe-redirect");
+  const probeRedirect = probeRaw === "" || probeRaw === "off" ? void 0 : probeRaw;
+  if (probeRedirect !== void 0 && !isHttpsUrl(probeRedirect)) problems.push(`probe-redirect must be an absolute https URL or "off", got "${probeRedirect}"`);
+  if (probeRedirect !== void 0 && target === "pages") problems.push('probe-redirect applies only to target workers; set it to "off" for the pages target');
   const lighthouse = bool("lighthouse");
   const lighthouseMaxUrls = integer("lighthouse-max-urls", 1, 100);
   if (lighthouse && lighthouseMaxUrls === void 0) problems.push("lighthouse-max-urls is required when lighthouse is true");
@@ -412,6 +424,7 @@ function readInputs(env) {
     takeoverDns,
     certificateRenewal,
     zoneRemoveHosts,
+    probeRedirect,
     buildId,
     stateDir,
     summaryFile,
@@ -2495,6 +2508,75 @@ async function zoneStage(ctx) {
 // host/src/stages/worker-config.ts
 import { isAbsolute as isAbsolute2, join as join16 } from "node:path";
 
+// edge/probes.mjs
+var PROBES = Object.freeze([
+  // Dotfiles and tool state
+  ".env",
+  ".env.*",
+  ".git",
+  ".git/*",
+  ".gitconfig",
+  ".git-credentials",
+  ".svn/*",
+  ".hg/*",
+  ".pypirc",
+  ".npmrc",
+  ".yarnrc",
+  ".yarnrc.yml",
+  ".netrc",
+  ".pgpass",
+  ".htpasswd",
+  ".htaccess",
+  ".aws/*",
+  ".ssh/*",
+  ".docker/*",
+  ".kube/*",
+  ".config/*",
+  ".vscode/*",
+  ".idea/*",
+  ".DS_Store",
+  ".bash_history",
+  ".zsh_history",
+  // Secrets and configuration
+  "secrets.*",
+  "secret.*",
+  "credentials",
+  "credentials.*",
+  "config.yml",
+  "config.yaml",
+  "config.json",
+  "id_rsa*",
+  "id_dsa*",
+  "id_ecdsa*",
+  "id_ed25519*",
+  "*.pem",
+  "*.key",
+  // Common CMS and server endpoints
+  "wp-admin",
+  "wp-admin/*",
+  "wp-login.php",
+  "wp-config.php*",
+  "xmlrpc.php",
+  "wp-content/*",
+  "wp-includes/*",
+  "phpinfo.php",
+  "server-status",
+  "server-info",
+  // Dumps and backups
+  "*.sql",
+  "*.sql.gz",
+  "*.sql.zip",
+  "*.bak",
+  "*.dump"
+]);
+function globSource(glob) {
+  return glob.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*");
+}
+var PROBE_RE = PROBES.length === 0 ? void 0 : new RegExp(`(?:^|/)(?:${PROBES.map(globSource).join("|")})$`, "i");
+function probeRoutes() {
+  return [...new Set(PROBES.map((p) => p.startsWith("*") ? `/${p}` : `/*${p}`))];
+}
+
 // host/src/lib/wrangler-generate.ts
 var COMPATIBILITY_DATE = "2026-10-30";
 function generateWranglerConfig(w) {
@@ -2510,24 +2592,25 @@ function generateWranglerConfig(w) {
     routes: w.domains.map((pattern) => ({ pattern, custom_domain: true })),
     assets
   };
-  if (w.main !== void 0) {
-    config.main = w.main;
+  if (w.script !== void 0) {
+    config.main = w.script.main;
     assets.binding = "ASSETS";
-    assets.run_worker_first = true;
+    assets.run_worker_first = w.script.runWorkerFirst;
   }
   return config;
 }
-function negotiateEntry(negotiateModule) {
-  return [
-    `import { negotiate, varyAccept } from ${JSON.stringify(negotiateModule)};`,
-    "",
-    "export default {",
-    "  async fetch(request, env) {",
-    "    return (await negotiate(request, env)) ?? varyAccept(await env.ASSETS.fetch(request));",
-    "  },",
-    "};",
-    ""
-  ].join("\n");
+function workerEntry(parts) {
+  const { negotiateModule, probes } = parts;
+  if (negotiateModule === void 0 && probes === void 0) throw new Error("a generated Worker needs negotiation or probe redirects");
+  const lines = [];
+  if (negotiateModule !== void 0) lines.push(`import { negotiate, varyAccept } from ${JSON.stringify(negotiateModule)};`);
+  if (probes !== void 0) lines.push(`import { probeResponse } from ${JSON.stringify(probes.module)};`, "", `const PROBE_TARGET = ${JSON.stringify(probes.target)};`);
+  const assets = negotiateModule === void 0 ? "await env.ASSETS.fetch(request)" : "varyAccept(await env.ASSETS.fetch(request))";
+  const served = probes === void 0 ? assets : `probeResponse(request, ${assets}, PROBE_TARGET)`;
+  lines.push("", "export default {", "  async fetch(request, env) {");
+  if (negotiateModule !== void 0) lines.push("    const twin = await negotiate(request, env);", "    if (twin !== null) return twin;");
+  lines.push(`    return ${served};`, "  },", "};", "");
+  return lines.join("\n");
 }
 
 // host/src/stages/worker-config.ts
@@ -2537,14 +2620,26 @@ async function workerConfig(ctx, stage, o) {
   if (built.repoWranglerConfig !== void 0) {
     const repo = await readRepoWranglerConfig(ctx.io, sitePath);
     const file2 = isAbsolute2(built.repoWranglerConfig) ? built.repoWranglerConfig : join16(sitePath, built.repoWranglerConfig);
+    if (ctx.inputs.probeRedirect !== void 0) {
+      throw new Error('probe-redirect works only with the Worker GeoHarness generates; this repo owns its wrangler config. Call probeResponse from edge/probes.mjs in your Worker and set probe-redirect to "off".');
+    }
     return { file: file2, workerName: repo?.name, repoOwned: true };
   }
-  let main2;
-  if (ctx.state.access?.negotiation === "negotiate-worker") {
-    main2 = join16(stateDir, "negotiate-worker.mjs");
-    await ctx.io.fs.writeText(main2, negotiateEntry(ctx.negotiateModule));
+  const negotiate = ctx.state.access?.negotiation === "negotiate-worker";
+  const target = ctx.inputs.probeRedirect;
+  if (target !== void 0 && built.notFoundHandling === "single-page-application") {
+    throw new Error('probe-redirect needs a site whose unknown paths answer 404; a single-page application answers 200 for every path, so no probe would be redirected. Set probe-redirect to "off".');
   }
-  const config = generateWranglerConfig({ name: projectName, outputDir: built.outputDir, domains: o.routes ? domains : [], notFoundHandling: built.notFoundHandling, main: main2 });
+  let script;
+  if (negotiate || target !== void 0) {
+    const main2 = join16(stateDir, "worker-entry.mjs");
+    await ctx.io.fs.writeText(main2, workerEntry({
+      negotiateModule: negotiate ? join16(ctx.edgeDir, "negotiate.mjs") : void 0,
+      probes: target === void 0 ? void 0 : { module: join16(ctx.edgeDir, "probes.mjs"), target }
+    }));
+    script = { main: main2, runWorkerFirst: negotiate ? true : probeRoutes() };
+  }
+  const config = generateWranglerConfig({ name: projectName, outputDir: built.outputDir, domains: o.routes ? domains : [], notFoundHandling: built.notFoundHandling, script });
   const file = join16(stateDir, o.routes ? "wrangler.json" : "wrangler-upload.json");
   await ctx.io.fs.writeText(file, `${JSON.stringify(config, null, 2)}
 `);
@@ -2916,6 +3011,50 @@ function describeFailures(r) {
   return r.failures.map((f) => `${f.url} ${f.category} ${f.score}${f.audits.length === 0 ? "" : ` \u2014 ${f.audits.join("; ")}`}`).join("\n  - ");
 }
 
+// host/src/stages/probes-live.ts
+var LIVE_PROBE_PATH = "/.env";
+var ATTEMPTS2 = 3;
+var RETRY_MS = 1e4;
+function notFoundPath(buildId) {
+  return `/geoharness-not-found-${buildId.slice(0, 12)}`;
+}
+function probeProblem(res, target) {
+  if (res.status !== 302) return `answered HTTP ${res.status}, expected a 302 to ${target}`;
+  if (res.headers.location !== target) return `redirected to ${String(res.headers.location)}, expected ${target}`;
+  if (res.headers["x-robots-tag"] !== "noindex") return `the redirect lacks X-Robots-Tag: noindex (got ${String(res.headers["x-robots-tag"])})`;
+  return void 0;
+}
+function notFoundProblem(res) {
+  return res.status === 404 ? void 0 : `answered HTTP ${res.status}${res.headers.location === void 0 ? "" : ` to ${res.headers.location}`}, expected 404`;
+}
+async function probeFailures(ctx, origin) {
+  const target = ctx.inputs.probeRedirect;
+  if (target === void 0) return [];
+  const get2 = (path) => ctx.io.http.request({ method: "GET", url: `${origin}${path}`, headers: {}, timeoutMs: 3e4, redirect: "manual" });
+  const checks = [
+    [LIVE_PROBE_PATH, (r) => probeProblem(r, target)],
+    [notFoundPath(ctx.inputs.buildId), notFoundProblem]
+  ];
+  const failures = [];
+  for (const [path, judge] of checks) {
+    let problem;
+    for (let attempt = 1; attempt <= ATTEMPTS2; attempt += 1) {
+      try {
+        problem = judge(await get2(path));
+      } catch (e) {
+        problem = describeError(e);
+      }
+      if (problem === void 0) break;
+      if (attempt < ATTEMPTS2) await ctx.io.clock.sleep(RETRY_MS);
+    }
+    if (problem !== void 0) failures.push(`probes.served ${origin}${path}: ${problem}`);
+  }
+  return failures;
+}
+async function servedProbeFailures(ctx) {
+  return probeFailures(ctx, need(ctx.state, "config", "verify").site.origin);
+}
+
 // host/src/stages/lighthouse.ts
 async function auditedUrls(ctx, origin) {
   const { outputDir } = need(ctx.state, "build", "lighthouse");
@@ -2934,7 +3073,12 @@ async function lighthouseStage(ctx) {
     return;
   }
   const paths = await auditedUrls(ctx, "");
-  const result = await withLocalServer(ctx, paths[0] ?? "/", (origin) => runLighthouse(ctx, paths.map((p) => `${origin}${p}`), "local"));
+  const { result, probes } = await withLocalServer(ctx, paths[0] ?? "/", async (origin) => ({
+    probes: await probeFailures(ctx, origin),
+    result: await runLighthouse(ctx, paths.map((p) => `${origin}${p}`), "local")
+  }));
+  if (probes.length > 0) throw new Error(`probe redirects are wrong on the local server:
+  - ${probes.join("\n  - ")}`);
   ctx.state.lighthouse = { skipped: false, urls: result.urls, links: result.links, failures: result.failures, medians: result.medians };
   if (!result.passed) {
     throw new Error(`Lighthouse gate failed: every category must reach its minimum (${LIGHTHOUSE_RULE}):
@@ -3384,7 +3528,7 @@ async function liveFailures(ctx) {
   try {
     const plan = livePlan(ctx);
     await waitForBuild(ctx.io, { requests: buildRequests(plan, ctx.inputs.buildId), buildId: ctx.inputs.buildId, ...VERIFY_POLL });
-    return [...await liveAudit(ctx, plan), ...await servedCertificateFailures(ctx), ...await liveLighthouse(ctx)];
+    return [...await liveAudit(ctx, plan), ...await servedCertificateFailures(ctx), ...await servedProbeFailures(ctx), ...await liveLighthouse(ctx)];
   } catch (e) {
     return [`verification could not complete: ${describeError(e)}`];
   }
@@ -3461,7 +3605,7 @@ var USAGE = `usage:
                                  live audit of any URL (config-less unless --config)`;
 var HERE = dirname2(fileURLToPath(import.meta.url));
 var CORE_MODULE = join23(HERE, "core", "geoharness_wasm.js");
-var NEGOTIATE_MODULE = join23(HERE, "..", "edge", "negotiate.mjs");
+var EDGE_DIR = join23(HERE, "..", "edge");
 async function main(argv) {
   const io = nodeHostIO();
   const [command, ...rest] = argv;
@@ -3493,7 +3637,7 @@ ${USAGE}`);
   const inputs = readInputs(io.env);
   const cf = new CfClient({ http: io.http, token: inputs.apiToken, baseUrl: CLOUDFLARE_API, timeoutMs: CLOUDFLARE_TIMEOUT_MS });
   const state = command === "run" ? {} : await loadState(io.fs, inputs.stateDir);
-  const ctx = { io, core, inputs, cf, state, negotiateModule: NEGOTIATE_MODULE, lego: legoSourceFor(process.platform, process.arch) };
+  const ctx = { io, core, inputs, cf, state, edgeDir: EDGE_DIR, lego: legoSourceFor(process.platform, process.arch) };
   if (command === "run") await runAll(ctx);
   else await runStage(ctx, command);
   return 0;

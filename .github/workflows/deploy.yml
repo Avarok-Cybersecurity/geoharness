@@ -44,6 +44,7 @@ jobs:
           geo-min-score: "90"
           # Zone-wide settings that would change every site on avarok.net are left to the zone owner.
           extra-optimizations: all -bot_fight_mode -ai_bots_protection -email_obfuscation -rocket_loader
+          probe-redirect: https://avarok.net/projects.json
           deploy: "true"
           # A build that fails the live GEO audit or the production Lighthouse gate is replaced by the previous one.
           rollback-on-failure: "true"
@@ -79,6 +80,7 @@ jobs:
           lighthouse-max-urls: "8"
           geo-min-score: "90"
           extra-optimizations: all -bot_fight_mode -ai_bots_protection -email_obfuscation -rocket_loader
+          probe-redirect: https://avarok.net/projects.json
           deploy: "false"
       - name: Result
         env:

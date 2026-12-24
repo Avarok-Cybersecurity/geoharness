@@ -55,9 +55,10 @@ describe('small parsers', () => {
   it('canonical JSON ignores key order', () => {
     expect(canonicalJson({ b: 1, a: { d: 2, c: 3 } })).toBe(canonicalJson({ a: { c: 3, d: 2 }, b: 1 }));
   });
-  it('generated wrangler config is assets-only unless negotiating', () => {
+  it('generated wrangler config is assets-only unless a script runs first', () => {
     const base = { name: 'n', outputDir: '/o', domains: ['a.com'], notFoundHandling: '404-page' as const };
-    expect(generateWranglerConfig({ ...base, main: undefined })).not.toHaveProperty('main');
-    expect(generateWranglerConfig({ ...base, main: '/m.mjs' })).toMatchObject({ main: '/m.mjs', assets: { run_worker_first: true, binding: 'ASSETS' } });
+    expect(generateWranglerConfig({ ...base, script: undefined })).not.toHaveProperty('main');
+    expect(generateWranglerConfig({ ...base, script: { main: '/m.mjs', runWorkerFirst: true } })).toMatchObject({ main: '/m.mjs', assets: { run_worker_first: true, binding: 'ASSETS' } });
+    expect(generateWranglerConfig({ ...base, script: { main: '/m.mjs', runWorkerFirst: ['/*.env'] } })).toMatchObject({ assets: { run_worker_first: ['/*.env'] } });
   });
 });

@@ -8,6 +8,7 @@ import { need, type StageContext } from './context.js';
 import { auditedUrls } from './lighthouse.js';
 import { describeFailures, runLighthouse } from './lighthouse-run.js';
 import { observe, waitForBuild } from './live.js';
+import { servedProbeFailures } from './probes-live.js';
 import { rollBack } from './rollback.js';
 import { staticAuditInput } from './site-files.js';
 
@@ -56,14 +57,14 @@ async function liveFailures(ctx: StageContext): Promise<string[]> {
   try {
     const plan = livePlan(ctx);
     await waitForBuild(ctx.io, { requests: buildRequests(plan, ctx.inputs.buildId), buildId: ctx.inputs.buildId, ...VERIFY_POLL });
-    return [...await liveAudit(ctx, plan), ...await servedCertificateFailures(ctx), ...await liveLighthouse(ctx)];
+    return [...await liveAudit(ctx, plan), ...await servedCertificateFailures(ctx), ...await servedProbeFailures(ctx), ...await liveLighthouse(ctx)];
   } catch (e) {
     return [`verification could not complete: ${describeError(e)}`];
   }
 }
 
 /**
- * Waits for the deployed build, then runs the live GEO audit, `certificates.served` and the production Lighthouse gate. When either
+ * Waits for the deployed build, then runs the live GEO audit, `certificates.served`, `probes.served` and the production Lighthouse gate. When either
  * fails or cannot complete (the build never goes live, a request keeps failing), production is rolled back to
  * the version recorded before deploy if `rollback-on-failure` is true: an unverified build is not kept live.
  */

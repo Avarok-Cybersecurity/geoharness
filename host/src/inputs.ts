@@ -42,6 +42,11 @@ export interface Inputs {
    * leaving a host in is the only safe side effect of a deploy; a host is never removed any other way.
    */
   zoneRemoveHosts: string[];
+  /**
+   * workers target only: where a probe path the site does not serve (edge/probes.mjs) is redirected, as an absolute
+   * https URL; undefined when the site said `off`.
+   */
+  probeRedirect: string | undefined;
   buildId: string;
   stateDir: string;
   /** GITHUB_STEP_SUMMARY and GITHUB_OUTPUT: where the summary and the action outputs are appended. */
@@ -58,6 +63,15 @@ export class InputError extends Error {
 
 const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const PROJECT = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+function isHttpsUrl(s: string): boolean {
+  try {
+    const u = new URL(s);
+    return u.protocol === 'https:' && u.hostname !== '' && u.username === '' && u.password === '' && u.href === s;
+  } catch {
+    return false;
+  }
+}
 const ACCOUNT = /^[0-9a-f]{32}$/;
 const SHA = /^[0-9a-f]{40}$/;
 
@@ -133,6 +147,11 @@ export function readInputs(env: Env): Inputs {
     if (domains.includes(d)) problems.push(`zone-remove-hosts: "${d}" is one of domains; a deploy cannot remove its own host`);
   }
 
+  const probeRaw = required('probe-redirect');
+  const probeRedirect = probeRaw === '' || probeRaw === 'off' ? undefined : probeRaw;
+  if (probeRedirect !== undefined && !isHttpsUrl(probeRedirect)) problems.push(`probe-redirect must be an absolute https URL or "off", got "${probeRedirect}"`);
+  if (probeRedirect !== undefined && target === 'pages') problems.push('probe-redirect applies only to target workers; set it to "off" for the pages target');
+
   const lighthouse = bool('lighthouse');
   const lighthouseMaxUrls = integer('lighthouse-max-urls', 1, 100);
   if (lighthouse && lighthouseMaxUrls === undefined) problems.push('lighthouse-max-urls is required when lighthouse is true');
@@ -165,6 +184,6 @@ export function readInputs(env: Env): Inputs {
     target, projectName, domains, lighthouse, lighthouseMaxUrls,
     geoMinScore: geoMinScore ?? 0,
     optimizations: opt.ok ? opt.value : new Set(),
-    deploy, rollbackOnFailure, takeoverDns, certificateRenewal, zoneRemoveHosts, buildId, stateDir, summaryFile, outputFile,
+    deploy, rollbackOnFailure, takeoverDns, certificateRenewal, zoneRemoveHosts, probeRedirect, buildId, stateDir, summaryFile, outputFile,
   };
 }

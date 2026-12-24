@@ -55,6 +55,13 @@ inputs:
       Example: "all -rocket_loader". Zone-wide: they apply to every host on the zone, not only this site, so each
       site states its choice; there is no default.
     required: true
+  probe-redirect:
+    description: >-
+      workers target: an absolute https URL, or "off". A request for a path scanners probe (/.env, /.git/config,
+      /wp-login.php, /secrets.json, ...: the list in edge/probes.mjs) that the site does not serve gets a 302 to this URL
+      with X-Robots-Tag: noindex, so scanners read public information; a real file is never shadowed and other unknown
+      paths keep their 404. A small Worker runs for those paths only. "off" for the pages target. No default.
+    required: true
   deploy:
     description: "true deploys, configures the zone, verifies live and pings IndexNow. false is a dry run for pull requests: build, process, GEO audit and Lighthouse only, with no Cloudflare API call."
     required: false
@@ -134,4 +141,5 @@ runs:
         INPUT_TAKEOVER_DNS: ${{ inputs.takeover-dns }}
         INPUT_CERTIFICATE_RENEWAL: ${{ inputs.certificate-renewal }}
         INPUT_ZONE_REMOVE_HOSTS: ${{ inputs.zone-remove-hosts }}
+        INPUT_PROBE_REDIRECT: ${{ inputs.probe-redirect }}
         INPUT_RAG: ${{ inputs.rag }}
