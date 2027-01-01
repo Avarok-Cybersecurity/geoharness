@@ -87,6 +87,15 @@ export function siteJson() {
   };
 }
 
+/** site.json `dependencies`: ours against the replaced package, whose count is a lower bound. Absent from siteJson(). */
+export function dependencies() {
+  return {
+    ours: { registry: 'npm', name: '@avarok/vortex', version: '0.1.1', total: 0, installed: 0, compiled_in: 0 },
+    target: { registry: 'npm', name: 'piscina', version: '5.3.2', total: 2, installed: 2, compiled_in: null },
+    other_targets: [], platform: 'x86_64-unknown-linux-gnu', measured_at: '2027-01-01', summary: 'dependencies: 0, piscina at least 2',
+  };
+}
+
 export const packageJson = JSON.stringify({
   name: '@avarok/vortex', version: '0.1.1', license: 'MIT OR Apache-2.0',
   description: 'Drop-in replacement for piscina 5.3.2', homepage: 'https://vortex.avarok.net',

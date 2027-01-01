@@ -22,8 +22,8 @@ test('every home page carries every content block, from the repository and site.
   for (const id of TEMPLATE_IDS) {
     const html = home(id);
     assert.match(html, /<h1>A drop-in for <em>inkpool<\/em>, 4\.0× the throughput\.<\/h1>/, `${id}: headline with the derived stat`);
-    assert.match(html, /npm i quillpool/, `${id}: npm install`);
-    assert.match(html, /cargo add quillpool/, `${id}: crates.io install`);
+    assert.match(html, /npm install --save-exact quillpool@0\.3\.0/, `${id}: npm install`);
+    assert.match(html, /cargo add quillpool@=0\.3\.0/, `${id}: crates.io install`);
     assert.match(html, /<span class="del">- import \{ Pool \} from <span class="str">'inkpool'<\/span>;<\/span>/, `${id}: migration diff`);
     assert.match(html, /<a href="https:\/\/example\.com\/inkpool">inkpool<\/a> 2\.4\.0/, `${id}: what it replaces`);
     assert.match(html, /GPL-3\.0-only/, `${id}: the replaced licence`);

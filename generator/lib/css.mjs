@@ -55,13 +55,22 @@ body.gh{margin:0;min-height:100vh;position:relative;isolation:isolate;overflow-x
 .gh .tab-l label{cursor:pointer;min-height:44px;display:inline-flex;align-items:center;padding:0 14px;font:500 13px var(--fm);color:var(--muted)}
 .gh .tabs .i1:checked~.tab-l .l1,.gh .tabs .i2:checked~.tab-l .l2,.gh .tabs .i3:checked~.tab-l .l3,.gh .tabs .i4:checked~.tab-l .l4{color:var(--ink);box-shadow:inset 0 -2px 0 var(--accent-ink)}
 .gh .cmd{display:flex;align-items:center;justify-content:space-between;gap:12px;font:500 15px var(--fm)}
-.gh .cmd code{overflow-x:auto;white-space:nowrap;padding:4px 0}
+.gh .cmd code{overflow-wrap:anywhere;padding:4px 0}
 .gh .cmd .prompt{color:var(--accent-ink)}
 .gh .copy{display:none;flex:none;align-items:center;justify-content:center;width:44px;height:44px;border:0;border-radius:var(--r1);background:transparent;color:var(--muted);cursor:pointer}
 .js .gh .copy{display:inline-flex}
 .gh .copy:hover{color:var(--ink)}
 .gh .bars .track{display:block;position:relative}
 .gh .bars .fill{display:block;width:var(--w);height:100%}
+.gh .deps{margin:0 0 20px;padding:14px 0;border:solid var(--line2);border-width:1px 0}
+.gh .deps-t{font:600 12px var(--fm);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.gh .deps dl{display:flex;flex-wrap:wrap;gap:8px 36px;margin:10px 0}
+.gh .deps dl div{display:flex;flex-direction:column-reverse}
+.gh .deps dt{font:500 14px var(--fm);overflow-wrap:anywhere}
+.gh .deps dd{font:600 30px/1.15 var(--fd)}
+.gh .deps .ours dd{color:var(--accent-ink)}
+.gh .deps-n time{white-space:nowrap}
+.gh .deps-n{font-size:14px;color:var(--muted)}
 .gh .updated{color:var(--faint);font-size:14px}
 .gh .src{overflow-wrap:anywhere}
 .gh .foot-links{display:flex;flex-wrap:wrap;gap:4px 18px}

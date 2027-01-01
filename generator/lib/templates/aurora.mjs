@@ -171,7 +171,7 @@ export function home(site) {
   const stats = h.stats(row, (i) => (i === big && row.length === 3 ? 'big grain' : 'grain'));
   const bench = hero === 'chart' ? '' : `<section class="glass grain tile s7" id="benchmarks"><h2>Benchmarks</h2><p class="title">${esc(site.chart.title)}</p><p class="caption">${esc(site.chart.caption)}</p>${h.bars(site)}${h.chartFoot(site)}</section>`;
   const migrate = `<section class="glass grain tile ${hero === 'chart' ? 's7' : 's5'}" id="install"><h2>Switch</h2><p class="title">Install and migrate</p>${hero === 'code' ? '' : h.install(site, 'tile')}${h.diff(site)}${hero === 'chart' ? `<p class="caption cap-after">${esc(site.chart.caption)}</p>` : ''}</section>`;
-  const replaced = h.replaces(site).map((r) => `<section class="glass grain tile${hero === 'chart' ? ' s5' : ''}"><h2>Replaces</h2><p class="title">${r.title} <span class="lic">· ${esc(r.license)}</span></p>${r.benchmark}${r.reasons}</section>`).join('\n');
+  const replaced = h.replaces(site).map((r) => `<section class="glass grain tile${hero === 'chart' ? ' s5' : ''}"><h2>Replaces</h2><p class="title">${r.title} <span class="lic">· ${esc(r.license)}</span></p>${r.benchmark}${r.dependencies}${r.reasons}</section>`).join('\n');
   return `<main id="content" class="wrap${flip ? ' flip' : ''}">
 <section class="hero"><div class="hero-text">${h.chips(site)}<h1>${h.headline(site)}</h1><p class="lede">${h.lede(site)}</p>${h.actions(site)}</div>
 <div class="hero-lead"><div class="glass grain lead-shell">${h.lead(site)}</div>${under}</div></section>

@@ -2,7 +2,7 @@
 // .avarok/site.json, the manifest and the benchmark data. Pure: build.mjs reads the files and
 // hands their contents here.
 import { fillTemplate } from './config.mjs';
-import { checkHomepage, registryLinks } from './manifest.mjs';
+import { checkHomepage, publishedPackage, registryLinks } from './manifest.mjs';
 import { repoWebUrl } from './links.mjs';
 import { themeCss } from './theme.mjs';
 import { facesFor } from './fonts.mjs';
@@ -26,7 +26,7 @@ export function makeSite({ config, refresh, siteJson, pkg, data, addon }) {
   checkHomepage(pkg, config.site.origin);
   const design = siteJson.site_design, [first] = siteJson.replaces;
   const repoUrl = repoWebUrl(pkg.repository);
-  const registry = registryLinks(pkg);
+  const registry = registryLinks(pkg), published = publishedPackage(pkg, siteJson.packages);
   const urls = { repo: repoUrl, registry: registry?.url, apiDocs: registry?.apiDocs };
   const links = (list, where) => list.map(({ label, href }, i) => ({ label, href: fillTemplate(href, urls, `${where}[${i}].href`) }));
   const text = { name: config.site.name, 'replaces.name': first?.name, 'replaces.version': first?.reference_version, 'replaces.license': first?.license };
@@ -34,10 +34,15 @@ export function makeSite({ config, refresh, siteJson, pkg, data, addon }) {
   const chart = deriveChart(refresh.bench, data, 'refresh.toml bench');
   const theme = themeCss({ host: new URL(config.site.origin).host, design, faces });
   return {
-    config, pkg, repoUrl, registry, design, faces, addon, chart,
+    config, repoUrl, registry,
+    // The version a visitor can install: the registry's, and the manifest's only before a first release.
+    pkg: published === undefined ? pkg : { ...pkg, version: published.version },
+    publishedOn: published === undefined ? undefined : registry?.label,
+    design, faces, addon, chart,
     name: config.site.name,
     identity: siteJson.identity,
     replaces: siteJson.replaces,
+    dependencies: siteJson.dependencies,
     network: siteJson.network,
     install: installSnippets(siteJson.packages, refresh.installCommand),
     contact: refresh.contact,

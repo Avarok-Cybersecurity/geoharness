@@ -898,860 +898,6 @@ function glassRule(design, path) {
   return [];
 }
 
-// generator/lib/sitejson.mjs
-var SITE_JSON = ".avarok/site.json";
-var https = (v) => typeof v === "string" && /^https:\/\/[^\s"<>]+$/.test(v) ? void 0 : "must be an absolute https URL";
-var nullable = (fields) => ({ nullable: true, optional: true, table: fields });
-var SCHEMA2 = {
-  generated: string,
-  generated_from: string,
-  identity: { table: { id: string, name: string, repo: https, site: https, category: { table: { id: string, title: string } } } },
-  site_design: nullable(DESIGN),
-  replaces: list({
-    name: string,
-    url: https,
-    registry: string,
-    license: string,
-    reference_version: string,
-    benchmark: nullable({ headline: string, source: https }),
-    reasons_obsoleted: list({ kind: string, text: string, source: https }, 1, Infinity)
-  }, 0, Infinity),
-  packages: list({ registry: oneOf("crates.io", "npm", "pypi", "docker"), name: string, url: https, version: string }, 0, Infinity),
-  network: list({ id: string, name: string, tagline: string, headline: string, site: https }, 0, Infinity)
-};
-function dropNulls(value2, fields, prefix, errors) {
-  if (!isTable(value2)) return value2;
-  for (const [key, rule] of Object.entries(fields)) {
-    if (rule.nullable === true && value2[key] === void 0) errors.push(`${prefix}${key}: required (null when there is none)`);
-  }
-  return Object.fromEntries(Object.entries(value2).filter(([key, v]) => !(fields[key]?.nullable === true && v === null)).map(([key, v]) => [key, fields[key]?.list !== void 0 && Array.isArray(v) ? v.map((item, i) => dropNulls(item, fields[key].list, `${prefix}${key}[${i}].`, errors)) : v]));
-}
-function validateSiteJson(raw) {
-  if (!isTable(raw)) throw new Error(`${SITE_JSON}: must be a JSON object`);
-  const errors = [];
-  checkTable(SCHEMA2, dropNulls(raw, SCHEMA2, "", errors), "", errors);
-  if (isTable(raw.site_design)) errors.push(...glassRule(raw.site_design, "site_design"));
-  if (errors.length > 0) throw new Error(`${SITE_JSON}:
-  ${errors.join("\n  ")}`);
-  if (raw.site_design === null) throw new Error(`${SITE_JSON}: site_design is null, so this project has no site to build; give it a design in city.yaml first`);
-  return raw;
-}
-
-// generator/lib/manifest.mjs
-import { posix } from "node:path";
-var MANIFESTS = ["package.json", "Cargo.toml", "pyproject.toml"];
-var REGISTRIES = {
-  npm: { label: "npm", url: (n) => `https://www.npmjs.com/package/${n}` },
-  crates: { label: "crates.io", url: (n) => `https://crates.io/crates/${n}`, apiDocs: (n) => `https://docs.rs/${n}` },
-  pypi: { label: "PyPI", url: (n) => `https://pypi.org/project/${n}/` }
-};
-function chooseManifest(present, configured) {
-  if (configured !== void 0) {
-    if (!present.includes(configured)) throw new Error(`refresh.toml manifest: ${configured} does not exist`);
-    return configured;
-  }
-  const roots = MANIFESTS.filter((m) => present.includes(m));
-  if (roots.length === 0) throw new Error(`no package manifest: the repository root has none of ${MANIFESTS.join(", ")}`);
-  if (roots.length > 1) {
-    throw new Error(`several package manifests (${roots.join(", ")}): set manifest in refresh.toml to the one the site describes`);
-  }
-  return roots[0];
-}
-function need(facts, path, keys) {
-  const missing = Object.entries(facts).filter(([, v]) => v === void 0 || v === "" || Array.isArray(v) && v.length === 0);
-  if (missing.length > 0) throw new Error(`${path}: missing ${missing.map(([k]) => keys[k] ?? k).join(", ")}`);
-  return facts;
-}
-function fromPackageJson(text2, path) {
-  const pkg2 = JSON.parse(text2);
-  const node = pkg2.engines?.node;
-  return need({
-    registry: pkg2.private === true ? "other" : "npm",
-    name: pkg2.name,
-    version: pkg2.version,
-    license: pkg2.license,
-    description: pkg2.description,
-    repository: pkg2.repository,
-    homepage: pkg2.homepage,
-    keywords: pkg2.keywords,
-    runtime: node === void 0 ? void 0 : `Node.js ${node}`
-  }, path, { runtime: "engines.node" });
-}
-function fromCargoToml(text2, path, rootText) {
-  const toml = parse(text2);
-  if (toml.package === void 0) {
-    throw new Error(`${path} is a virtual workspace: set manifest in refresh.toml to the published crate's Cargo.toml`);
-  }
-  const shared = (toml.workspace ?? (rootText === void 0 ? {} : parse(rootText).workspace ?? {})).package ?? {};
-  const field2 = (key) => {
-    const v = toml.package[key];
-    if (v?.workspace !== true) return v;
-    if (shared[key] === void 0) throw new Error(`${path}: ${key}.workspace = true, but [workspace.package] has no ${key}`);
-    return shared[key];
-  };
-  const rust = field2("rust-version");
-  const publish = field2("publish");
-  return need({
-    registry: publish === false || Array.isArray(publish) && publish.length === 0 ? "other" : "crates",
-    name: toml.package.name,
-    version: field2("version"),
-    license: field2("license"),
-    description: field2("description"),
-    repository: field2("repository"),
-    homepage: field2("homepage"),
-    keywords: field2("keywords"),
-    runtime: rust === void 0 ? void 0 : `Rust ${rust}`
-  }, path, { runtime: "rust-version" });
-}
-function fromPyproject(text2, path) {
-  const project = parse(text2).project;
-  if (project === void 0) throw new Error(`${path}: no [project] table`);
-  if (project.dynamic?.includes("version")) throw new Error(`${path}: version is dynamic; the site needs it stated`);
-  const urls = Object.fromEntries(Object.entries(project.urls ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
-  const python = project["requires-python"];
-  return need({
-    registry: "pypi",
-    name: project.name,
-    version: project.version,
-    license: typeof project.license === "string" ? project.license : project.license?.text,
-    description: project.description,
-    repository: urls.repository ?? urls.source,
-    homepage: urls.homepage,
-    keywords: project.keywords,
-    runtime: python === void 0 ? void 0 : `Python ${python}`
-  }, path, { runtime: "requires-python", repository: "urls.Repository", homepage: "urls.Homepage" });
-}
-function readManifest(path, text2, rootCargoText) {
-  const base = posix.basename(path);
-  const facts = base === "package.json" ? fromPackageJson(text2, path) : base === "Cargo.toml" ? fromCargoToml(text2, path, rootCargoText) : base === "pyproject.toml" ? fromPyproject(text2, path) : void 0;
-  if (facts === void 0) throw new Error(`${path}: not one of ${MANIFESTS.join(", ")}`);
-  return { manifest: path, ...facts };
-}
-function registryLinks(pkg2) {
-  const r = REGISTRIES[pkg2.registry];
-  if (r === void 0) return void 0;
-  return { label: r.label, url: r.url(pkg2.name), apiDocs: r.apiDocs?.(pkg2.name) };
-}
-function checkHomepage(pkg2, origin) {
-  if (pkg2.homepage !== `${origin}/` && pkg2.homepage !== origin) {
-    throw new Error(`${pkg2.manifest} homepage ${pkg2.homepage} is not geoharness.toml's site.origin ${origin}`);
-  }
-}
-
-// generator/lib/assemble.mjs
-import { createHash } from "node:crypto";
-
-// generator/lib/links.mjs
-import { posix as posix2 } from "node:path";
-var SCHEME = /^[a-z][a-z0-9+.-]*:/i;
-function routeForSource(source) {
-  if (source === "README.md") return "/";
-  if (!source.startsWith("docs/") || !source.endsWith(".md")) {
-    throw new Error(`no route rule for ${source}: only README.md and docs/**/*.md are pages`);
-  }
-  return `/${source.slice(0, -".md".length).toLowerCase()}/`;
-}
-function repoWebUrl(repository) {
-  const url = typeof repository === "string" ? repository : repository?.url;
-  const m = typeof url === "string" ? /^(?:git\+)?(https:\/\/github\.com\/[^/]+\/[^/]+?)(?:\.git)?$/.exec(url) : null;
-  if (m === null) throw new Error(`manifest repository is not a GitHub https URL: ${JSON.stringify(repository)}`);
-  return m[1];
-}
-function makeResolver({ routes, repoUrl, assetDir }) {
-  return function resolve2(href, from) {
-    if (href === "" || href.startsWith("#") || href.startsWith("//") || SCHEME.test(href) || href.startsWith("/")) {
-      return href;
-    }
-    const cut = href.search(/[?#]/);
-    const path = cut === -1 ? href : href.slice(0, cut);
-    const suffix = cut === -1 ? "" : href.slice(cut);
-    const target = posix2.normalize(posix2.join(posix2.dirname(from), path));
-    if (target === ".." || target.startsWith("../")) {
-      throw new Error(`${from}: link ${href} leaves the repository`);
-    }
-    const route = routes.get(target);
-    if (route !== void 0) return route + suffix;
-    if (target === assetDir || target.startsWith(`${assetDir}/`)) return `/${target}${suffix}`;
-    return `${repoUrl}/blob/HEAD/${target}${suffix}`;
-  };
-}
-
-// generator/lib/font-data.mjs
-var FONT_DATA = {
-  "bricolage-grotesque": {
-    "version": "5.3.2",
-    "file": "bricolage-grotesque-latin-wght-normal.woff2",
-    "weight": "200 800",
-    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
-    "fallback": {
-      "regular": {
-        "size": 104.31,
-        "ascent": 89.16,
-        "descent": 25.89
-      },
-      "bold": {
-        "size": 101.36,
-        "ascent": 91.75,
-        "descent": 26.64
-      }
-    }
-  },
-  "instrument-sans": {
-    "version": "5.3.1",
-    "file": "instrument-sans-latin-wght-normal.woff2",
-    "weight": "400 700",
-    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
-    "fallback": {
-      "regular": {
-        "size": 101.94,
-        "ascent": 95.15,
-        "descent": 24.52
-      },
-      "bold": {
-        "size": 98.7,
-        "ascent": 98.28,
-        "descent": 25.33
-      }
-    }
-  },
-  "jetbrains-mono": {
-    "version": "5.3.1",
-    "file": "jetbrains-mono-latin-wght-normal.woff2",
-    "weight": "100 800",
-    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
-    "fallback": {
-      "regular": {
-        "size": 99.98,
-        "ascent": 102.02,
-        "descent": 30.01
-      },
-      "bold": {
-        "size": 99.98,
-        "ascent": 102.02,
-        "descent": 30.01
-      }
-    }
-  },
-  "fraunces": {
-    "version": "5.3.2",
-    "file": "fraunces-latin-wght-normal.woff2",
-    "weight": "100 900",
-    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
-    "fallback": {
-      "regular": {
-        "size": 114.92,
-        "ascent": 85.28,
-        "descent": 22.62
-      },
-      "bold": {
-        "size": 114.24,
-        "ascent": 85.78,
-        "descent": 22.76
-      }
-    }
-  },
-  "source-serif-4": {
-    "version": "5.3.2",
-    "file": "source-serif-4-latin-wght-normal.woff2",
-    "weight": "200 900",
-    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
-    "fallback": {
-      "regular": {
-        "size": 116.3,
-        "ascent": 89.43,
-        "descent": 29.24
-      },
-      "bold": {
-        "size": 113.02,
-        "ascent": 92.02,
-        "descent": 30.08
-      }
-    }
-  },
-  "source-code-pro": {
-    "version": "5.3.2",
-    "file": "source-code-pro-latin-wght-normal.woff2",
-    "weight": "200 900",
-    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
-    "fallback": {
-      "regular": {
-        "size": 99.98,
-        "ascent": 98.02,
-        "descent": 27
-      },
-      "bold": {
-        "size": 99.98,
-        "ascent": 98.02,
-        "descent": 27
-      }
-    }
-  },
-  "newsreader": {
-    "version": "5.3.1",
-    "file": "newsreader-latin-wght-normal.woff2",
-    "weight": "200 800",
-    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
-    "fallback": {
-      "regular": {
-        "size": 105.1,
-        "ascent": 70.41,
-        "descent": 24.74
-      },
-      "bold": {
-        "size": 105.93,
-        "ascent": 69.86,
-        "descent": 24.55
-      }
-    }
-  },
-  "hanken-grotesk": {
-    "version": "5.3.1",
-    "file": "hanken-grotesk-latin-wght-normal.woff2",
-    "weight": "100 900",
-    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
-    "fallback": {
-      "regular": {
-        "size": 99.95,
-        "ascent": 100.05,
-        "descent": 30.01
-      },
-      "bold": {
-        "size": 94.9,
-        "ascent": 105.38,
-        "descent": 31.61
-      }
-    }
-  },
-  "martian-mono": {
-    "version": "5.3.1",
-    "file": "martian-mono-latin-wght-normal.woff2",
-    "weight": "100 800",
-    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
-    "fallback": {
-      "regular": {
-        "size": 116.65,
-        "ascent": 85.73,
-        "descent": 17.15
-      },
-      "bold": {
-        "size": 116.65,
-        "ascent": 85.73,
-        "descent": 17.15
-      }
-    }
-  },
-  "geist": {
-    "version": "5.3.1",
-    "file": "geist-latin-wght-normal.woff2",
-    "weight": "100 900",
-    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
-    "fallback": {
-      "regular": {
-        "size": 102.26,
-        "ascent": 98.77,
-        "descent": 28.36
-      },
-      "bold": {
-        "size": 101.31,
-        "ascent": 99.69,
-        "descent": 28.62
-      }
-    }
-  },
-  "geist-mono": {
-    "version": "5.3.1",
-    "file": "geist-mono-latin-wght-normal.woff2",
-    "weight": "100 900",
-    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
-    "fallback": {
-      "regular": {
-        "size": 99.98,
-        "ascent": 101.02,
-        "descent": 29.01
-      },
-      "bold": {
-        "size": 99.98,
-        "ascent": 101.02,
-        "descent": 29.01
-      }
-    }
-  },
-  "sora": {
-    "version": "5.3.1",
-    "file": "sora-latin-wght-normal.woff2",
-    "weight": "100 800",
-    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
-    "fallback": {
-      "regular": {
-        "size": 112.39,
-        "ascent": 86.31,
-        "descent": 25.8
-      },
-      "bold": {
-        "size": 107.36,
-        "ascent": 90.35,
-        "descent": 27.01
-      }
-    }
-  },
-  "manrope": {
-    "version": "5.3.2",
-    "file": "manrope-latin-wght-normal.woff2",
-    "weight": "200 800",
-    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
-    "fallback": {
-      "regular": {
-        "size": 102.12,
-        "ascent": 104.78,
-        "descent": 29.38
-      },
-      "bold": {
-        "size": 99.94,
-        "ascent": 107.06,
-        "descent": 30.02
-      }
-    }
-  },
-  "unbounded": {
-    "version": "5.3.1",
-    "file": "unbounded-latin-wght-normal.woff2",
-    "weight": "200 900",
-    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
-    "fallback": {
-      "regular": {
-        "size": 132.43,
-        "ascent": 74.76,
-        "descent": 18.12
-      },
-      "bold": {
-        "size": 130.06,
-        "ascent": 76.12,
-        "descent": 18.45
-      }
-    }
-  },
-  "figtree": {
-    "version": "5.3.1",
-    "file": "figtree-latin-wght-normal.woff2",
-    "weight": "300 900",
-    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
-    "fallback": {
-      "regular": {
-        "size": 100.31,
-        "ascent": 94.7,
-        "descent": 24.92
-      },
-      "bold": {
-        "size": 96.31,
-        "ascent": 98.64,
-        "descent": 25.96
-      }
-    }
-  },
-  "red-hat-mono": {
-    "version": "5.3.1",
-    "file": "red-hat-mono-latin-wght-normal.woff2",
-    "weight": "300 700",
-    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
-    "fallback": {
-      "regular": {
-        "size": 99.98,
-        "ascent": 102.02,
-        "descent": 30.01
-      },
-      "bold": {
-        "size": 99.98,
-        "ascent": 102.02,
-        "descent": 30.01
-      }
-    }
-  },
-  "syne": {
-    "version": "5.3.1",
-    "file": "syne-latin-wght-normal.woff2",
-    "weight": "400 800",
-    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
-    "fallback": {
-      "regular": {
-        "size": 96.62,
-        "ascent": 96.26,
-        "descent": 27.95
-      },
-      "bold": {
-        "size": 109.55,
-        "ascent": 84.89,
-        "descent": 24.65
-      }
-    }
-  }
-};
-
-// generator/lib/fonts.mjs
-var SANS = { regular: ["Arial", "ArialMT", "Liberation Sans", "Arimo"], bold: ["Arial Bold", "Arial-BoldMT", "Liberation Sans Bold", "Arimo Bold"], generic: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif' };
-var SERIF = { regular: ["Times New Roman", "TimesNewRomanPSMT", "Liberation Serif", "Tinos"], bold: ["Times New Roman Bold", "TimesNewRomanPS-BoldMT", "Liberation Serif Bold", "Tinos Bold"], generic: 'Georgia, "Times New Roman", serif' };
-var MONO = { regular: ["Courier New", "CourierNewPSMT", "Liberation Mono", "Cousine"], bold: ["Courier New Bold", "CourierNewPS-BoldMT", "Liberation Mono Bold", "Cousine Bold"], generic: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" };
-var FACES = {
-  "bricolage-grotesque": { family: "Bricolage Grotesque", like: SANS },
-  "instrument-sans": { family: "Instrument Sans", like: SANS },
-  "jetbrains-mono": { family: "JetBrains Mono", like: MONO },
-  fraunces: { family: "Fraunces", like: SERIF },
-  "source-serif-4": { family: "Source Serif 4", like: SERIF },
-  "source-code-pro": { family: "Source Code Pro", like: MONO },
-  newsreader: { family: "Newsreader", like: SERIF },
-  "hanken-grotesk": { family: "Hanken Grotesk", like: SANS },
-  "martian-mono": { family: "Martian Mono", like: MONO },
-  geist: { family: "Geist", like: SANS },
-  "geist-mono": { family: "Geist Mono", like: MONO },
-  sora: { family: "Sora", like: SANS },
-  manrope: { family: "Manrope", like: SANS },
-  unbounded: { family: "Unbounded", like: SANS },
-  figtree: { family: "Figtree", like: SANS },
-  "red-hat-mono": { family: "Red Hat Mono", like: MONO },
-  syne: { family: "Syne", like: SANS }
-};
-var PAIRINGS = {
-  bricolage: ["bricolage-grotesque", "instrument-sans", "jetbrains-mono"],
-  fraunces: ["fraunces", "source-serif-4", "source-code-pro"],
-  newsreader: ["newsreader", "hanken-grotesk", "source-code-pro"],
-  martian: ["martian-mono", "geist", "martian-mono"],
-  sora: ["sora", "manrope", "geist-mono"],
-  unbounded: ["unbounded", "figtree", "red-hat-mono"],
-  syne: ["syne", "instrument-sans", "jetbrains-mono"]
-};
-var FONT_DIR = "fonts";
-var ROLES = ["fd", "fb", "fm"];
-var fallbackName = (family) => `${family} fallback`;
-function facesFor(pairing) {
-  const ids = PAIRINGS[pairing];
-  if (ids === void 0) throw new Error(`site_design.type: no pairing "${pairing}"`);
-  return [...new Set(ids)].map((id5) => {
-    const data2 = FONT_DATA[id5];
-    if (data2 === void 0) throw new Error(`lib/font-data.mjs has no entry for ${id5}: run node generator/tools/fonts.mjs`);
-    return { id: id5, ...FACES[id5], ...data2, roles: ROLES.filter((_2, i) => ids[i] === id5) };
-  });
-}
-function fontFaceCss(faces) {
-  const web = faces.map((f) => `@font-face{font-family:"${f.family}";font-style:normal;font-display:swap;font-weight:${f.weight};src:url(/${FONT_DIR}/${f.file}) format("woff2");unicode-range:${f.unicodeRange};}`);
-  const local = faces.flatMap((f) => [["regular", 400], ["bold", 700]].map(([cut, weight]) => {
-    const m = f.fallback[cut];
-    return `@font-face{font-family:"${fallbackName(f.family)}";font-style:normal;font-weight:${weight};src:${f.like[cut].map((n) => `local("${n}")`).join(",")};size-adjust:${m.size}%;ascent-override:${m.ascent}%;descent-override:${m.descent}%;line-gap-override:0%;}`;
-  }));
-  const stacks = faces.flatMap((f) => f.roles.map((role) => `--${role}:"${f.family}","${fallbackName(f.family)}",${f.like.generic};`));
-  return [...web, ...local, `:root{${stacks.join("")}}`].join("\n");
-}
-function preloadLinks(faces, content) {
-  const wanted = (f) => f.roles.includes("fd") || f.roles.includes("fb") || /<code[\s>]/.test(content);
-  return faces.filter(wanted).map((f) => `<link rel="preload" href="/${FONT_DIR}/${f.file}" as="font" type="font/woff2" crossorigin>`).join("\n");
-}
-var licenceFile = (id5) => `${id5}-OFL.txt`;
-
-// generator/lib/colour.mjs
-function rng(seed2) {
-  let a = seed2 >>> 0;
-  return () => {
-    a = a + 1831565813 >>> 0;
-    let t = a;
-    t = Math.imul(t ^ t >>> 15, t | 1);
-    t ^= t + Math.imul(t ^ t >>> 7, t | 61);
-    return ((t ^ t >>> 14) >>> 0) / 4294967296;
-  };
-}
-var between = (r, lo, hi) => Math.round(lo + r() * (hi - lo));
-var rgb = (hex2) => [1, 3, 5].map((i) => parseInt(hex2.slice(i, i + 2), 16));
-var hex = (c) => `#${c.map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, "0")).join("")}`;
-var mix = (a, b, t) => hex(rgb(a).map((v, i) => v + (rgb(b)[i] - v) * t));
-var rgba = (h2, a) => `rgba(${rgb(h2).join(",")},${a})`;
-var lin = (v) => {
-  const s = v / 255;
-  return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-};
-var lum = (h2) => {
-  const [r, g, b] = rgb(h2).map(lin);
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-};
-var contrast = (a, b) => {
-  const [x2, y2] = [lum(a), lum(b)].sort((p, q2) => q2 - p);
-  return (x2 + 0.05) / (y2 + 0.05);
-};
-var over = (fg, alpha, bg) => mix(bg, fg, alpha);
-var onColor = (bg) => contrast("#0b0b0c", bg) >= contrast("#ffffff", bg) ? "#0b0b0c" : "#ffffff";
-function rotate(h2, deg) {
-  let [r, g, b] = rgb(h2).map((v) => v / 255);
-  const max = Math.max(r, g, b), min = Math.min(r, g, b), l3 = (max + min) / 2, d = max - min;
-  let hh = 0;
-  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l3 - 1));
-  if (d !== 0) hh = max === r ? (g - b) / d % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-  hh = ((hh * 60 + deg) % 360 + 360) % 360;
-  const c = (1 - Math.abs(2 * l3 - 1)) * s, x2 = c * (1 - Math.abs(hh / 60 % 2 - 1)), m = l3 - c / 2;
-  [r, g, b] = hh < 60 ? [c, x2, 0] : hh < 120 ? [x2, c, 0] : hh < 180 ? [0, c, x2] : hh < 240 ? [0, x2, c] : hh < 300 ? [x2, 0, c] : [c, 0, x2];
-  return hex([r, g, b].map((v) => (v + m) * 255));
-}
-
-// generator/lib/field.mjs
-var FIELD_PEAK = { mesh: 0.85, aurora: 0.64, rays: 0.2, contour: 0.22, grid: 0.3, none: 0 };
-function field(kind, seed2, t, strength) {
-  const r = rng(seed2), a = (h2, v) => rgba(h2, Math.min(1, v * strength));
-  const hues = [t.brand, t.accent, rotate(t.brand, -between(r, 14, 30)), rotate(t.accent, between(r, 14, 30))];
-  if (kind === "none") return "none";
-  if (kind === "mesh") {
-    return Array.from({ length: 5 }, (_2, i) => {
-      const x2 = between(r, 0, 100), y2 = between(r, 0, 100), sx = between(r, 26, 44), sy = between(r, 16, 24);
-      const at2 = (yy) => `radial-gradient(${sx}% ${sy}% at ${x2}% ${yy}%, ${a(hues[i % 4], 0.62 - i * 0.06)} 0, transparent 100%) 0 0/100% 100%`;
-      return [at2(y2), ...y2 < sy ? [at2(y2 + 100)] : y2 > 100 - sy ? [at2(y2 - 100)] : []].join(",");
-    }).join(",");
-  }
-  if (kind === "aurora") {
-    const n = between(r, 5, 8);
-    const stops = Array.from({ length: n + 1 }, (_2, i) => `${a(hues[(i + between(r, 0, 3)) % 4], i % 2 ? 0.08 : 0.3 + r() * 0.34)} ${Math.round(i / n * 100)}%`);
-    return `linear-gradient(90deg, ${stops.join(",")})`;
-  }
-  if (kind === "rays") {
-    const x2 = between(r, 8, 92), step = between(r, 5, 11);
-    return `repeating-conic-gradient(from ${between(r, 0, 90)}deg at ${x2}% -8%, ${a(t.brand, 0.2)} 0deg, transparent ${step}deg, ${a(t.accent, 0.12)} ${step * 2}deg, transparent ${step * 3}deg)`;
-  }
-  if (kind === "contour") {
-    return Array.from({ length: 3 }, (_2, i) => {
-      const gap = between(r, 22, 46);
-      return `repeating-radial-gradient(circle at ${between(r, 0, 100)}% ${between(r, 0, 100)}%, transparent 0 ${gap}px, ${a(i ? t.brand : t.accent, 0.22)} ${gap}px ${gap + 1}px)`;
-    }).join(",");
-  }
-  if (kind === "grid") {
-    const g = between(r, 24, 44);
-    return `linear-gradient(${a(t.brand, 0.2)} 1px, transparent 1px) 0 0/${g}px ${g}px,linear-gradient(90deg, ${a(t.brand, 0.2)} 1px, transparent 1px) 0 0/${g}px ${g}px,linear-gradient(${a(t.brand, 0.3)} 1px, transparent 1px) 0 0/${g * 5}px ${g * 5}px,linear-gradient(90deg, ${a(t.brand, 0.3)} 1px, transparent 1px) 0 0/${g * 5}px ${g * 5}px`;
-  }
-  throw new Error(`texture.field: unknown value ${JSON.stringify(kind)}`);
-}
-
-// generator/lib/tokens.mjs
-var THEMES = ["light", "dark"];
-var NEUTRAL = {
-  cool: { light: ["#f3f5f9", "#0e1420"], dark: ["#0a0d14", "#eef1f7"] },
-  warm: { light: ["#f6f1e7", "#1c1710"], dark: ["#12100c", "#f3ede0"] }
-};
-var BODY = 7;
-var TEXT = 4.5;
-var SHAPE = 3;
-var HUE_SWING = [0, 14, 30];
-var RADIUS = { sharp: [0, 0, 0], soft: [8, 14, 6], round: [18, 28, 999] };
-var BORDER = { none: "0px", hairline: "1px", strong: "2px" };
-var DENSITY = { compact: 0.78, regular: 1, airy: 1.28 };
-var GRAIN = { none: [0, 128], fine: [0.28, 128], coarse: [0.42, 168] };
-var BLUR = { low: 8, mid: 20, high: 38 };
-function fieldBackdrops(t, design, strength) {
-  const peak = Math.min(1, FIELD_PEAK[design.texture.field] * strength);
-  if (peak === 0) return [t.bg];
-  const hues = HUE_SWING.flatMap((d) => [rotate(t.brand, -d), rotate(t.accent, d)]);
-  return [t.bg, ...hues.map((h2) => over(h2, peak, t.bg))];
-}
-function legible(colour2, ink, surfaces, target) {
-  for (let step = 0; step <= 1.0001; step += 0.04) {
-    const c = mix(colour2, ink, Math.min(1, step));
-    if (surfaces.every((s) => contrast(c, s) >= target)) return c;
-  }
-  return ink;
-}
-function tone(ink, bg, surfaces, onGround, onAny) {
-  for (let step = 0.6; step > 0; step -= 0.02) {
-    const c = mix(ink, bg, step);
-    if (contrast(c, bg) >= onGround && surfaces.every((s) => contrast(c, s) >= onAny)) return c;
-  }
-  return ink;
-}
-function baseTokens(design, theme, { surfaces, ground }) {
-  const [bg, ink] = ground ?? NEUTRAL[design.palette.neutral][theme];
-  const accent = design.palette.accent[theme], brand2 = design.palette.brand[theme], dark = theme === "dark";
-  const code = dark ? mix(bg, "#000000", 0.35) : mix(bg, "#ffffff", 0.55);
-  const all = [bg, code, ...surfaces];
-  return {
-    bg,
-    ink,
-    accent,
-    brand: brand2,
-    onAccent: onColor(accent),
-    "accent-ink": legible(accent, ink, all, TEXT),
-    "brand-ink": legible(brand2, ink, all, TEXT),
-    muted: tone(ink, bg, all, BODY + 0.2, TEXT + 0.1),
-    faint: tone(ink, bg, all, TEXT + 0.3, TEXT),
-    line: rgba(ink, dark ? 0.16 : 0.14),
-    line2: rgba(ink, dark ? 0.3 : 0.28),
-    surface: dark ? mix(bg, "#ffffff", 0.06) : mix(bg, "#ffffff", 0.7),
-    "surface-solid": dark ? mix(bg, "#ffffff", 0.08) : "#ffffff",
-    code,
-    del: legible(dark ? "#ff9db0" : "#a8123e", ink, all, TEXT),
-    str: legible(dark ? "#f6cf8a" : "#7a4d00", ink, all, TEXT),
-    track: rgba(ink, dark ? 0.12 : 0.1),
-    other: rgba(ink, dark ? 0.42 : 0.4)
-  };
-}
-function assertContrast(t, surfaces, where) {
-  const failures = [];
-  const need2 = (fg, bg, min, what) => {
-    const ratio = contrast(t[fg] ?? fg, bg);
-    if (ratio < min) failures.push(`${where}: ${what} is ${ratio.toFixed(2)}:1, needs ${min}:1`);
-  };
-  need2("ink", t.bg, BODY, "text on the page");
-  need2("onAccent", t.accent, TEXT, "text on the accent (palette.accent is too mid-toned for black or white text)");
-  need2("accent", t.bg, SHAPE, "the accent against the page (palette.accent is too close to the ground)");
-  for (const s of [t.bg, t.code, ...surfaces]) {
-    for (const fg of ["ink", "muted", "faint", "accent-ink", "brand-ink", "del", "str"]) need2(fg, s, TEXT, `${fg} on ${s}`);
-  }
-  if (failures.length > 0) throw new Error(`contrast:
-  ${failures.join("\n  ")}`);
-}
-var decls = (t) => Object.entries(t).map(([k, v]) => `--${k}:${v};`).join("");
-function paletteCss(tokens) {
-  const dark = `${decls(tokens.dark)}color-scheme:dark;--show-light:none;--show-dark:inline;`;
-  return [
-    `:root{${decls(tokens.light)}color-scheme:light;--show-light:inline;--show-dark:none;}`,
-    `@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){${dark}}}`,
-    `:root[data-theme="dark"]{${dark}}`
-  ].join("\n");
-}
-function shapeCss(design, grainUrl) {
-  const [r1, r2, r3] = RADIUS[design.shape.radius], [go, gs] = GRAIN[design.texture.grain];
-  return `:root{--r1:${r1}px;--r2:${r2}px;--r3:${r3}px;--bw:${BORDER[design.shape.border]};--d:${DENSITY[design.density]};--grain:url(${grainUrl});--grain-o:${go};--grain-s:${gs}px;}`;
-}
-var glassOver = (backdrops, [tint, alpha]) => backdrops.map((b) => over(tint, alpha, b));
-function fieldStrength(t, design, wanted, panels) {
-  for (let s = wanted; s > 0.05; s *= 0.9) {
-    const back = fieldBackdrops(t, design, s);
-    if ([...back, ...panels(back)].every((c) => contrast(t.ink, c) >= TEXT + 0.6)) return s;
-  }
-  return 0;
-}
-
-// generator/lib/css.mjs
-var BASE = `
-*{box-sizing:border-box}
-html{-webkit-text-size-adjust:100%}
-body.gh{margin:0;min-height:100vh;position:relative;isolation:isolate;overflow-x:clip;background:var(--bg);color:var(--ink);font:16px/1.6 var(--fb);--s:calc(var(--d) * 1rem)}
-.gh h1,.gh h2,.gh h3,.gh p,.gh figure,.gh pre,.gh dl,.gh dd{margin:0}
-.gh nav ul,.gh ul.bars,.gh ul.stats,.gh ul.features,.gh ul.doclinks,.gh ul.network,.gh ol.reasons,.gh .crumbs ol,.gh .side ul,.gh .toc ul{list-style:none;margin:0;padding:0}
-.gh a{color:inherit;text-underline-offset:.2em;text-decoration-thickness:1px}
-.gh a:focus-visible,.gh button:focus-visible,.gh summary:focus-visible,.gh pre:focus-visible,.gh .table:focus-visible,.gh .tab-i:focus-visible~.tab-l{outline:3px solid var(--accent-ink);outline-offset:3px}
-.gh code,.gh pre{font-family:var(--fm)}
-.gh h1,.gh h2,.gh h3{font-family:var(--fd);text-wrap:balance}
-.gh p{text-wrap:pretty}
-.gh main *,.gh header *,.gh footer *{min-width:0}
-.gh img{max-width:100%;height:auto}
-.gh .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.gh .skip{position:absolute;left:-999px;top:0;z-index:9;background:var(--bg);color:var(--ink);padding:.6rem 1rem}
-.gh .skip:focus{left:1rem}
-.gh .mark-light{display:var(--show-light)!important}
-.gh .mark-dark{display:var(--show-dark)!important}
-.gh .num{font-variant-numeric:tabular-nums}
-.gh .field,.gh .paper{position:fixed;inset:0;z-index:-1;pointer-events:none}
-.gh .field{background:var(--field)}
-.gh .grain{position:relative;isolation:isolate}
-.gh .grain::after{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;pointer-events:none;background:var(--grain) 0 0/var(--grain-s) var(--grain-s);opacity:var(--grain-o);mix-blend-mode:overlay}
-.gh .brand{display:inline-flex;align-items:center;gap:11px;text-decoration:none;color:var(--ink)}
-.gh .brand img{width:34px;height:34px}
-.gh .seg{display:none;padding:3px;gap:2px;border:1px solid var(--line2);border-radius:var(--r1)}
-.js .gh .seg{display:inline-flex}
-.gh .segbtn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border:0;border-radius:calc(var(--r1) * .7);background:transparent;color:var(--muted);cursor:pointer}
-.gh .segbtn:hover{color:var(--ink)}
-.gh .segbtn[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
-.gh .tools{display:flex;align-items:center;gap:10px}
-.gh .menu{display:none;position:relative}
-.gh .menu summary{list-style:none;display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border:1px solid var(--line2);border-radius:var(--r1);cursor:pointer}
-.gh .menu summary::-webkit-details-marker{display:none}
-.gh .menu-nav{position:absolute;right:0;top:52px;z-index:8;width:min(84vw,300px);padding:10px;background:var(--surface-solid);border:1px solid var(--line2);border-radius:var(--r2);box-shadow:0 20px 50px rgba(0,0,0,.25)}
-.gh .menu-nav ul{display:block}
-.gh .menu-nav a{display:flex;align-items:center;min-height:44px;padding:0 12px;text-decoration:none;font-weight:600}
-.gh .menu-nav .seg{margin-top:8px;justify-content:space-between}
-.gh .diff{overflow-x:auto;white-space:pre}
-.gh .diff span{display:block}
-.gh .diff .str,.gh .diff .kw{display:inline}
-.gh .diff .gap{height:.7em}
-.gh .diff .del{color:var(--del)}
-.gh .diff .add{color:var(--accent-ink)}
-.gh .diff .cm{color:var(--faint)}
-.gh .diff .str{color:var(--str)}
-.gh .diff .kw{color:var(--brand-ink)}
-.gh .tabs .cmd{display:none}
-.gh .tabs .i1:checked~.cmds .c1,.gh .tabs .i2:checked~.cmds .c2,.gh .tabs .i3:checked~.cmds .c3,.gh .tabs .i4:checked~.cmds .c4{display:flex}
-.gh .tab-l{display:flex;gap:4px}
-.gh .tab-l label{cursor:pointer;min-height:44px;display:inline-flex;align-items:center;padding:0 14px;font:500 13px var(--fm);color:var(--muted)}
-.gh .tabs .i1:checked~.tab-l .l1,.gh .tabs .i2:checked~.tab-l .l2,.gh .tabs .i3:checked~.tab-l .l3,.gh .tabs .i4:checked~.tab-l .l4{color:var(--ink);box-shadow:inset 0 -2px 0 var(--accent-ink)}
-.gh .cmd{display:flex;align-items:center;justify-content:space-between;gap:12px;font:500 15px var(--fm)}
-.gh .cmd code{overflow-x:auto;white-space:nowrap;padding:4px 0}
-.gh .cmd .prompt{color:var(--accent-ink)}
-.gh .copy{display:none;flex:none;align-items:center;justify-content:center;width:44px;height:44px;border:0;border-radius:var(--r1);background:transparent;color:var(--muted);cursor:pointer}
-.js .gh .copy{display:inline-flex}
-.gh .copy:hover{color:var(--ink)}
-.gh .bars .track{display:block;position:relative}
-.gh .bars .fill{display:block;width:var(--w);height:100%}
-.gh .updated{color:var(--faint);font-size:14px}
-.gh .src{overflow-wrap:anywhere}
-.gh .foot-links{display:flex;flex-wrap:wrap;gap:4px 18px}
-.gh .foot-links a,.gh .foot-line a{display:inline-flex;align-items:center;min-height:28px}
-@media (max-width:900px){.gh .wide{display:none}.gh .menu{display:block}}
-@media (prefers-reduced-motion:reduce){.gh *,.gh *::before,.gh *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
-@media (prefers-reduced-transparency:reduce){.gh .field{display:none}.gh .panel,.gh .glass{background:var(--surface-solid);-webkit-backdrop-filter:none;backdrop-filter:none}}
-`;
-var PROSE = `
-.gh .prose>*+*,.gh .art>*+*{margin-top:1em}
-.gh .prose h2{font-size:clamp(24px,2.4vw,30px);line-height:1.2;letter-spacing:-.02em}
-.gh .prose h3,.gh .art h3{font-size:20px;line-height:1.3;margin-top:1.6em}
-.gh .prose li,.gh .art li{margin:.35em 0}
-.gh .prose ul,.gh .prose ol,.gh .art ul,.gh .art ol{padding-left:1.3rem}
-.gh .prose a,.gh .art a{color:var(--accent-ink)}
-.gh .prose code,.gh .art code{font-size:.88em;background:var(--code);padding:2px 6px;border-radius:calc(var(--r1) * .6);overflow-wrap:anywhere}
-.gh .prose pre,.gh .art pre{background:var(--code);border:1px solid var(--line);border-radius:var(--r1);padding:16px 18px;overflow-x:auto;font-size:14px;line-height:1.7}
-.gh .prose pre code,.gh .art pre code{background:none;padding:0;overflow-wrap:normal;font-size:inherit}
-.gh .table{overflow-x:auto;border:1px solid var(--line);border-radius:var(--r1);background:var(--code)}
-.gh .table table{border-collapse:collapse;width:100%;font-size:15px}
-.gh .table th,.gh .table td{text-align:left;vertical-align:top;padding:.6rem .8rem;border-top:1px solid var(--line)}
-.gh .table thead th{border-top:0}
-.gh picture{display:block}
-.gh .cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
-.gh .card h2{font:600 13px var(--fm);letter-spacing:.1em;text-transform:uppercase;color:var(--brand-ink)}
-@media (max-width:900px){.gh .cards{grid-template-columns:minmax(0,1fr)}}
-`;
-var DOCS = `
-.gh .shell{max-width:1240px;margin:0 auto;padding:0 24px}
-.gh .shell.docs{max-width:1340px;padding-top:32px;padding-bottom:48px;display:grid;grid-template-columns:250px minmax(0,1fr) 210px;gap:28px;align-items:start}
-.gh .shell.docs.no-toc{grid-template-columns:250px minmax(0,1fr)}
-.gh .shell.plain{max-width:820px;padding-top:48px;padding-bottom:64px}
-.gh .side{padding:10px;position:sticky;top:20px}
-.gh .grp{font:600 12px var(--fm);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);padding:14px 14px 6px}
-.gh .side a{display:flex;align-items:center;min-height:40px;padding:4px 14px;border-radius:var(--r1);color:var(--muted);text-decoration:none;font-size:15px;line-height:1.35}
-.gh .side a:hover{color:var(--ink)}
-.gh .side a[aria-current="page"]{background:var(--ink);color:var(--bg);font-weight:600}
-.gh .art{padding:44px 52px;line-height:1.7}
-.gh .art h1{font-size:clamp(2.1rem,4vw,3rem);line-height:1.08;letter-spacing:-.03em}
-.gh .art h2{font-size:27px;line-height:1.25;margin-top:1.6em;letter-spacing:-.015em}
-.gh .art .lede{font-size:19px;color:var(--muted)}
-.gh .meta{display:flex;gap:10px;flex-wrap:wrap;align-items:center;color:var(--faint);font-size:14px}
-.gh .meta .chip{font:500 13px var(--fm);padding:3px 10px;border:1px solid var(--line2);border-radius:var(--r3);color:var(--ink)}
-.gh .art .crumbs ol{padding:0;display:flex;flex-wrap:wrap;gap:6px;color:var(--faint);font-size:14px}
-.gh .crumbs li+li::before{content:"/";margin-right:6px}
-.gh .steps{padding-left:1.25rem}
-.gh .toc{position:sticky;top:20px}
-.gh .toc .grp{padding:6px 0 10px}
-.gh .toc a{display:block;color:var(--muted);text-decoration:none;font-size:14px;line-height:1.4;padding:6px 0 6px 14px;border-left:2px solid var(--line2)}
-.gh .toc a:hover{color:var(--ink);border-left-color:var(--accent-ink)}
-@media (max-width:1180px){.gh .shell.docs{grid-template-columns:230px minmax(0,1fr)}.gh .toc{display:none}}
-@media (max-width:900px){
-.gh .shell{padding:0 16px}
-.gh .shell.docs,.gh .shell.docs.no-toc{grid-template-columns:minmax(0,1fr)}
-.gh .side{position:static;order:2}
-.gh .art{padding:22px 20px}
-.gh .meta{flex-direction:column;align-items:flex-start;gap:4px}
-.gh .meta>[aria-hidden="true"]{display:none}
-}
-`;
-
-// generator/lib/templates/aurora.mjs
-var aurora_exports = {};
-__export(aurora_exports, {
-  css: () => css,
-  frame: () => frame,
-  home: () => home,
-  id: () => id,
-  tune: () => tune
-});
-
 // node_modules/marked/lib/marked.esm.js
 function j() {
   return { async: false, breaks: false, extensions: null, gfm: true, hooks: null, pedantic: false, renderer: null, silent: false, tokenizer: null, walkTokens: null };
@@ -3312,6 +2458,924 @@ function splitReadme(md) {
   };
 }
 
+// generator/lib/dependencies.mjs
+var isWhole = (v) => Number.isInteger(v) && v >= 0;
+var whole = (v) => v === null || isWhole(v) ? void 0 : "must be a whole number, or null when it was not counted";
+var day = (v) => {
+  const date = typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? /* @__PURE__ */ new Date(`${v}T00:00:00Z`) : void 0;
+  return date !== void 0 && !Number.isNaN(date.getTime()) && date.toISOString().startsWith(v) ? void 0 : "must be a date, YYYY-MM-DD";
+};
+var COUNT = { registry: string, name: string, version: string, total: whole, installed: whole, compiled_in: whole };
+var dependenciesSchema = (nullable2) => ({
+  ours: { table: COUNT },
+  target: nullable2(COUNT),
+  other_targets: list(COUNT, 0, Infinity),
+  platform: string,
+  measured_at: day,
+  summary: string
+});
+var targets = (d) => d.target === null ? d.other_targets : [d.target, ...d.other_targets];
+function countErrors(count, path) {
+  const { total, installed, compiled_in: compiled } = count;
+  if (total === null) return installed === null && compiled === null ? [] : [`${path}: installed and compiled_in must be null when total is`];
+  return installed > total ? [`${path}: ${installed} installed are more than the total of ${total}`] : [];
+}
+function dependenciesRule({ dependencies, packages, replaces: replaces2 }) {
+  if (!isTable(dependencies)) return [];
+  const { ours } = dependencies, counted = targets(dependencies), errors = countErrors(ours, "dependencies.ours");
+  counted.forEach((c, i) => errors.push(...countErrors(c, i === 0 ? "dependencies.target" : `dependencies.other_targets[${i - 1}]`)));
+  if (!packages.some((p) => p.registry === ours.registry && p.name === ours.name && p.version === ours.version)) {
+    errors.push(`dependencies.ours: ${ours.registry}:${ours.name}@${ours.version} is not one of the packages`);
+  }
+  if (counted.length !== replaces2.length) errors.push(`dependencies: counts ${counted.length} replaced packages, but replaces lists ${replaces2.length}`);
+  return errors;
+}
+var isLowerBound = (c) => c.total !== null && c.compiled_in === null;
+var figure = (c) => c.total === null ? "not counted" : isLowerBound(c) ? `at least ${c.total}` : String(c.total);
+var entry = (c, cls) => `<div${cls}><dt>${escapeHtml(c.name)} ${escapeHtml(c.version)}</dt><dd class="num">${figure(c)}</dd></div>`;
+function dependencyCounts(dependencies, i) {
+  if (!isTable(dependencies)) return "";
+  const { ours, platform, measured_at: date } = dependencies, theirs = targets(dependencies)[i];
+  const why = isLowerBound(ours) || isLowerBound(theirs) ? " \u201CAt least\u201D: what is built into the package is not published in full." : "";
+  return `<div class="deps"><p class="deps-t">Dependencies, all levels</p><dl>${entry(ours, ' class="ours"')}${entry(theirs, "")}</dl><p class="deps-n">Counted for ${escapeHtml(platform)}, <time datetime="${date}">${date}</time>.${why}</p></div>`;
+}
+
+// generator/lib/sitejson.mjs
+var SITE_JSON = ".avarok/site.json";
+var https = (v) => typeof v === "string" && /^https:\/\/[^\s"<>]+$/.test(v) ? void 0 : "must be an absolute https URL";
+var nullable = (fields) => ({ nullable: true, optional: true, table: fields });
+var version = (v) => typeof v === "string" && /^[0-9A-Za-z][0-9A-Za-z.+_-]*$/.test(v) ? void 0 : "must be an exact version";
+var SCHEMA2 = {
+  generated: string,
+  generated_from: string,
+  identity: { table: { id: string, name: string, repo: https, site: https, category: { table: { id: string, title: string } } } },
+  site_design: nullable(DESIGN),
+  replaces: list({
+    name: string,
+    url: https,
+    registry: string,
+    license: string,
+    reference_version: string,
+    benchmark: nullable({ headline: string, source: https }),
+    reasons_obsoleted: list({ kind: string, text: string, source: https }, 1, Infinity)
+  }, 0, Infinity),
+  packages: list({ registry: oneOf("crates.io", "npm", "pypi", "docker"), name: string, url: https, version }, 0, Infinity),
+  // Files generated before the counts existed lack this key: the one that may be absent.
+  dependencies: { ...nullable(dependenciesSchema(nullable)), absent: true },
+  network: list({ id: string, name: string, tagline: string, headline: string, site: https }, 0, Infinity)
+};
+function dropNulls(value2, fields, prefix, errors) {
+  if (!isTable(value2)) return value2;
+  for (const [key, rule] of Object.entries(fields)) {
+    if (rule.nullable === true && rule.absent !== true && value2[key] === void 0) errors.push(`${prefix}${key}: required (null when there is none)`);
+  }
+  return Object.fromEntries(Object.entries(value2).filter(([key, v]) => !(fields[key]?.nullable === true && v === null)).map(([key, v]) => {
+    const rule = fields[key];
+    if (rule?.list !== void 0 && Array.isArray(v)) return [key, v.map((item, i) => dropNulls(item, rule.list, `${prefix}${key}[${i}].`, errors))];
+    return [key, rule?.table === void 0 ? v : dropNulls(v, rule.table, `${prefix}${key}.`, errors)];
+  }));
+}
+function validateSiteJson(raw) {
+  if (!isTable(raw)) throw new Error(`${SITE_JSON}: must be a JSON object`);
+  const errors = [];
+  checkTable(SCHEMA2, dropNulls(raw, SCHEMA2, "", errors), "", errors);
+  if (isTable(raw.site_design)) errors.push(...glassRule(raw.site_design, "site_design"));
+  if (errors.length === 0) errors.push(...dependenciesRule(raw));
+  if (errors.length > 0) throw new Error(`${SITE_JSON}:
+  ${errors.join("\n  ")}`);
+  if (raw.site_design === null) throw new Error(`${SITE_JSON}: site_design is null, so this project has no site to build; give it a design in city.yaml first`);
+  return raw;
+}
+
+// generator/lib/manifest.mjs
+import { posix } from "node:path";
+var MANIFESTS = ["package.json", "Cargo.toml", "pyproject.toml"];
+var REGISTRIES = {
+  npm: { id: "npm", label: "npm", url: (n) => `https://www.npmjs.com/package/${n}` },
+  crates: { id: "crates.io", label: "crates.io", url: (n) => `https://crates.io/crates/${n}`, apiDocs: (n) => `https://docs.rs/${n}` },
+  pypi: { id: "pypi", label: "PyPI", url: (n) => `https://pypi.org/project/${n}/` }
+};
+function chooseManifest(present, configured) {
+  if (configured !== void 0) {
+    if (!present.includes(configured)) throw new Error(`refresh.toml manifest: ${configured} does not exist`);
+    return configured;
+  }
+  const roots = MANIFESTS.filter((m) => present.includes(m));
+  if (roots.length === 0) throw new Error(`no package manifest: the repository root has none of ${MANIFESTS.join(", ")}`);
+  if (roots.length > 1) {
+    throw new Error(`several package manifests (${roots.join(", ")}): set manifest in refresh.toml to the one the site describes`);
+  }
+  return roots[0];
+}
+function need(facts, path, keys) {
+  const missing = Object.entries(facts).filter(([, v]) => v === void 0 || v === "" || Array.isArray(v) && v.length === 0);
+  if (missing.length > 0) throw new Error(`${path}: missing ${missing.map(([k]) => keys[k] ?? k).join(", ")}`);
+  return facts;
+}
+function fromPackageJson(text2, path) {
+  const pkg2 = JSON.parse(text2);
+  const node = pkg2.engines?.node;
+  return need({
+    registry: pkg2.private === true ? "other" : "npm",
+    name: pkg2.name,
+    version: pkg2.version,
+    license: pkg2.license,
+    description: pkg2.description,
+    repository: pkg2.repository,
+    homepage: pkg2.homepage,
+    keywords: pkg2.keywords,
+    runtime: node === void 0 ? void 0 : `Node.js ${node}`
+  }, path, { runtime: "engines.node" });
+}
+function fromCargoToml(text2, path, rootText) {
+  const toml = parse(text2);
+  if (toml.package === void 0) {
+    throw new Error(`${path} is a virtual workspace: set manifest in refresh.toml to the published crate's Cargo.toml`);
+  }
+  const shared = (toml.workspace ?? (rootText === void 0 ? {} : parse(rootText).workspace ?? {})).package ?? {};
+  const field2 = (key) => {
+    const v = toml.package[key];
+    if (v?.workspace !== true) return v;
+    if (shared[key] === void 0) throw new Error(`${path}: ${key}.workspace = true, but [workspace.package] has no ${key}`);
+    return shared[key];
+  };
+  const rust = field2("rust-version");
+  const publish = field2("publish");
+  return need({
+    registry: publish === false || Array.isArray(publish) && publish.length === 0 ? "other" : "crates",
+    name: toml.package.name,
+    version: field2("version"),
+    license: field2("license"),
+    description: field2("description"),
+    repository: field2("repository"),
+    homepage: field2("homepage"),
+    keywords: field2("keywords"),
+    runtime: rust === void 0 ? void 0 : `Rust ${rust}`
+  }, path, { runtime: "rust-version" });
+}
+function fromPyproject(text2, path) {
+  const project = parse(text2).project;
+  if (project === void 0) throw new Error(`${path}: no [project] table`);
+  if (project.dynamic?.includes("version")) throw new Error(`${path}: version is dynamic; the site needs it stated`);
+  const urls = Object.fromEntries(Object.entries(project.urls ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
+  const python = project["requires-python"];
+  return need({
+    registry: "pypi",
+    name: project.name,
+    version: project.version,
+    license: typeof project.license === "string" ? project.license : project.license?.text,
+    description: project.description,
+    repository: urls.repository ?? urls.source,
+    homepage: urls.homepage,
+    keywords: project.keywords,
+    runtime: python === void 0 ? void 0 : `Python ${python}`
+  }, path, { runtime: "requires-python", repository: "urls.Repository", homepage: "urls.Homepage" });
+}
+function readManifest(path, text2, rootCargoText) {
+  const base = posix.basename(path);
+  const facts = base === "package.json" ? fromPackageJson(text2, path) : base === "Cargo.toml" ? fromCargoToml(text2, path, rootCargoText) : base === "pyproject.toml" ? fromPyproject(text2, path) : void 0;
+  if (facts === void 0) throw new Error(`${path}: not one of ${MANIFESTS.join(", ")}`);
+  return { manifest: path, ...facts };
+}
+function registryLinks(pkg2) {
+  const r = REGISTRIES[pkg2.registry];
+  if (r === void 0) return void 0;
+  return { label: r.label, url: r.url(pkg2.name), apiDocs: r.apiDocs?.(pkg2.name) };
+}
+var sameName = (registry, name) => registry === "npm" ? name : name.toLowerCase().replace(/[-_.]+/g, "-");
+function publishedPackage(pkg2, packages) {
+  const id5 = REGISTRIES[pkg2.registry]?.id;
+  return packages.find((p) => (id5 === void 0 || p.registry === id5) && sameName(p.registry, p.name) === sameName(p.registry, pkg2.name));
+}
+function checkHomepage(pkg2, origin) {
+  if (pkg2.homepage !== `${origin}/` && pkg2.homepage !== origin) {
+    throw new Error(`${pkg2.manifest} homepage ${pkg2.homepage} is not geoharness.toml's site.origin ${origin}`);
+  }
+}
+
+// generator/lib/assemble.mjs
+import { createHash } from "node:crypto";
+
+// generator/lib/links.mjs
+import { posix as posix2 } from "node:path";
+var SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+function routeForSource(source) {
+  if (source === "README.md") return "/";
+  if (!source.startsWith("docs/") || !source.endsWith(".md")) {
+    throw new Error(`no route rule for ${source}: only README.md and docs/**/*.md are pages`);
+  }
+  return `/${source.slice(0, -".md".length).toLowerCase()}/`;
+}
+function repoWebUrl(repository) {
+  const url = typeof repository === "string" ? repository : repository?.url;
+  const m = typeof url === "string" ? /^(?:git\+)?(https:\/\/github\.com\/[^/]+\/[^/]+?)(?:\.git)?$/.exec(url) : null;
+  if (m === null) throw new Error(`manifest repository is not a GitHub https URL: ${JSON.stringify(repository)}`);
+  return m[1];
+}
+function makeResolver({ routes, repoUrl, assetDir }) {
+  return function resolve2(href, from) {
+    if (href === "" || href.startsWith("#") || href.startsWith("//") || SCHEME.test(href) || href.startsWith("/")) {
+      return href;
+    }
+    const cut = href.search(/[?#]/);
+    const path = cut === -1 ? href : href.slice(0, cut);
+    const suffix = cut === -1 ? "" : href.slice(cut);
+    const target = posix2.normalize(posix2.join(posix2.dirname(from), path));
+    if (target === ".." || target.startsWith("../")) {
+      throw new Error(`${from}: link ${href} leaves the repository`);
+    }
+    const route = routes.get(target);
+    if (route !== void 0) return route + suffix;
+    if (target === assetDir || target.startsWith(`${assetDir}/`)) return `/${target}${suffix}`;
+    return `${repoUrl}/blob/HEAD/${target}${suffix}`;
+  };
+}
+
+// generator/lib/font-data.mjs
+var FONT_DATA = {
+  "bricolage-grotesque": {
+    "version": "5.3.2",
+    "file": "bricolage-grotesque-latin-wght-normal.woff2",
+    "weight": "200 800",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
+    "fallback": {
+      "regular": {
+        "size": 104.31,
+        "ascent": 89.16,
+        "descent": 25.89
+      },
+      "bold": {
+        "size": 101.36,
+        "ascent": 91.75,
+        "descent": 26.64
+      }
+    }
+  },
+  "instrument-sans": {
+    "version": "5.3.1",
+    "file": "instrument-sans-latin-wght-normal.woff2",
+    "weight": "400 700",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
+    "fallback": {
+      "regular": {
+        "size": 101.94,
+        "ascent": 95.15,
+        "descent": 24.52
+      },
+      "bold": {
+        "size": 98.7,
+        "ascent": 98.28,
+        "descent": 25.33
+      }
+    }
+  },
+  "jetbrains-mono": {
+    "version": "5.3.1",
+    "file": "jetbrains-mono-latin-wght-normal.woff2",
+    "weight": "100 800",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
+    "fallback": {
+      "regular": {
+        "size": 99.98,
+        "ascent": 102.02,
+        "descent": 30.01
+      },
+      "bold": {
+        "size": 99.98,
+        "ascent": 102.02,
+        "descent": 30.01
+      }
+    }
+  },
+  "fraunces": {
+    "version": "5.3.2",
+    "file": "fraunces-latin-wght-normal.woff2",
+    "weight": "100 900",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
+    "fallback": {
+      "regular": {
+        "size": 114.92,
+        "ascent": 85.28,
+        "descent": 22.62
+      },
+      "bold": {
+        "size": 114.24,
+        "ascent": 85.78,
+        "descent": 22.76
+      }
+    }
+  },
+  "source-serif-4": {
+    "version": "5.3.2",
+    "file": "source-serif-4-latin-wght-normal.woff2",
+    "weight": "200 900",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
+    "fallback": {
+      "regular": {
+        "size": 116.3,
+        "ascent": 89.43,
+        "descent": 29.24
+      },
+      "bold": {
+        "size": 113.02,
+        "ascent": 92.02,
+        "descent": 30.08
+      }
+    }
+  },
+  "source-code-pro": {
+    "version": "5.3.2",
+    "file": "source-code-pro-latin-wght-normal.woff2",
+    "weight": "200 900",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
+    "fallback": {
+      "regular": {
+        "size": 99.98,
+        "ascent": 98.02,
+        "descent": 27
+      },
+      "bold": {
+        "size": 99.98,
+        "ascent": 98.02,
+        "descent": 27
+      }
+    }
+  },
+  "newsreader": {
+    "version": "5.3.1",
+    "file": "newsreader-latin-wght-normal.woff2",
+    "weight": "200 800",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
+    "fallback": {
+      "regular": {
+        "size": 105.1,
+        "ascent": 70.41,
+        "descent": 24.74
+      },
+      "bold": {
+        "size": 105.93,
+        "ascent": 69.86,
+        "descent": 24.55
+      }
+    }
+  },
+  "hanken-grotesk": {
+    "version": "5.3.1",
+    "file": "hanken-grotesk-latin-wght-normal.woff2",
+    "weight": "100 900",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
+    "fallback": {
+      "regular": {
+        "size": 99.95,
+        "ascent": 100.05,
+        "descent": 30.01
+      },
+      "bold": {
+        "size": 94.9,
+        "ascent": 105.38,
+        "descent": 31.61
+      }
+    }
+  },
+  "martian-mono": {
+    "version": "5.3.1",
+    "file": "martian-mono-latin-wght-normal.woff2",
+    "weight": "100 800",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
+    "fallback": {
+      "regular": {
+        "size": 116.65,
+        "ascent": 85.73,
+        "descent": 17.15
+      },
+      "bold": {
+        "size": 116.65,
+        "ascent": 85.73,
+        "descent": 17.15
+      }
+    }
+  },
+  "geist": {
+    "version": "5.3.1",
+    "file": "geist-latin-wght-normal.woff2",
+    "weight": "100 900",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
+    "fallback": {
+      "regular": {
+        "size": 102.26,
+        "ascent": 98.77,
+        "descent": 28.36
+      },
+      "bold": {
+        "size": 101.31,
+        "ascent": 99.69,
+        "descent": 28.62
+      }
+    }
+  },
+  "geist-mono": {
+    "version": "5.3.1",
+    "file": "geist-mono-latin-wght-normal.woff2",
+    "weight": "100 900",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
+    "fallback": {
+      "regular": {
+        "size": 99.98,
+        "ascent": 101.02,
+        "descent": 29.01
+      },
+      "bold": {
+        "size": 99.98,
+        "ascent": 101.02,
+        "descent": 29.01
+      }
+    }
+  },
+  "sora": {
+    "version": "5.3.1",
+    "file": "sora-latin-wght-normal.woff2",
+    "weight": "100 800",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
+    "fallback": {
+      "regular": {
+        "size": 112.39,
+        "ascent": 86.31,
+        "descent": 25.8
+      },
+      "bold": {
+        "size": 107.36,
+        "ascent": 90.35,
+        "descent": 27.01
+      }
+    }
+  },
+  "manrope": {
+    "version": "5.3.2",
+    "file": "manrope-latin-wght-normal.woff2",
+    "weight": "200 800",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
+    "fallback": {
+      "regular": {
+        "size": 102.12,
+        "ascent": 104.78,
+        "descent": 29.38
+      },
+      "bold": {
+        "size": 99.94,
+        "ascent": 107.06,
+        "descent": 30.02
+      }
+    }
+  },
+  "unbounded": {
+    "version": "5.3.1",
+    "file": "unbounded-latin-wght-normal.woff2",
+    "weight": "200 900",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
+    "fallback": {
+      "regular": {
+        "size": 132.43,
+        "ascent": 74.76,
+        "descent": 18.12
+      },
+      "bold": {
+        "size": 130.06,
+        "ascent": 76.12,
+        "descent": 18.45
+      }
+    }
+  },
+  "figtree": {
+    "version": "5.3.1",
+    "file": "figtree-latin-wght-normal.woff2",
+    "weight": "300 900",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
+    "fallback": {
+      "regular": {
+        "size": 100.31,
+        "ascent": 94.7,
+        "descent": 24.92
+      },
+      "bold": {
+        "size": 96.31,
+        "ascent": 98.64,
+        "descent": 25.96
+      }
+    }
+  },
+  "red-hat-mono": {
+    "version": "5.3.1",
+    "file": "red-hat-mono-latin-wght-normal.woff2",
+    "weight": "300 700",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
+    "fallback": {
+      "regular": {
+        "size": 99.98,
+        "ascent": 102.02,
+        "descent": 30.01
+      },
+      "bold": {
+        "size": 99.98,
+        "ascent": 102.02,
+        "descent": 30.01
+      }
+    }
+  },
+  "syne": {
+    "version": "5.3.1",
+    "file": "syne-latin-wght-normal.woff2",
+    "weight": "400 800",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
+    "fallback": {
+      "regular": {
+        "size": 96.62,
+        "ascent": 96.26,
+        "descent": 27.95
+      },
+      "bold": {
+        "size": 109.55,
+        "ascent": 84.89,
+        "descent": 24.65
+      }
+    }
+  }
+};
+
+// generator/lib/fonts.mjs
+var SANS = { regular: ["Arial", "ArialMT", "Liberation Sans", "Arimo"], bold: ["Arial Bold", "Arial-BoldMT", "Liberation Sans Bold", "Arimo Bold"], generic: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif' };
+var SERIF = { regular: ["Times New Roman", "TimesNewRomanPSMT", "Liberation Serif", "Tinos"], bold: ["Times New Roman Bold", "TimesNewRomanPS-BoldMT", "Liberation Serif Bold", "Tinos Bold"], generic: 'Georgia, "Times New Roman", serif' };
+var MONO = { regular: ["Courier New", "CourierNewPSMT", "Liberation Mono", "Cousine"], bold: ["Courier New Bold", "CourierNewPS-BoldMT", "Liberation Mono Bold", "Cousine Bold"], generic: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" };
+var FACES = {
+  "bricolage-grotesque": { family: "Bricolage Grotesque", like: SANS },
+  "instrument-sans": { family: "Instrument Sans", like: SANS },
+  "jetbrains-mono": { family: "JetBrains Mono", like: MONO },
+  fraunces: { family: "Fraunces", like: SERIF },
+  "source-serif-4": { family: "Source Serif 4", like: SERIF },
+  "source-code-pro": { family: "Source Code Pro", like: MONO },
+  newsreader: { family: "Newsreader", like: SERIF },
+  "hanken-grotesk": { family: "Hanken Grotesk", like: SANS },
+  "martian-mono": { family: "Martian Mono", like: MONO },
+  geist: { family: "Geist", like: SANS },
+  "geist-mono": { family: "Geist Mono", like: MONO },
+  sora: { family: "Sora", like: SANS },
+  manrope: { family: "Manrope", like: SANS },
+  unbounded: { family: "Unbounded", like: SANS },
+  figtree: { family: "Figtree", like: SANS },
+  "red-hat-mono": { family: "Red Hat Mono", like: MONO },
+  syne: { family: "Syne", like: SANS }
+};
+var PAIRINGS = {
+  bricolage: ["bricolage-grotesque", "instrument-sans", "jetbrains-mono"],
+  fraunces: ["fraunces", "source-serif-4", "source-code-pro"],
+  newsreader: ["newsreader", "hanken-grotesk", "source-code-pro"],
+  martian: ["martian-mono", "geist", "martian-mono"],
+  sora: ["sora", "manrope", "geist-mono"],
+  unbounded: ["unbounded", "figtree", "red-hat-mono"],
+  syne: ["syne", "instrument-sans", "jetbrains-mono"]
+};
+var FONT_DIR = "fonts";
+var ROLES = ["fd", "fb", "fm"];
+var fallbackName = (family) => `${family} fallback`;
+function facesFor(pairing) {
+  const ids = PAIRINGS[pairing];
+  if (ids === void 0) throw new Error(`site_design.type: no pairing "${pairing}"`);
+  return [...new Set(ids)].map((id5) => {
+    const data2 = FONT_DATA[id5];
+    if (data2 === void 0) throw new Error(`lib/font-data.mjs has no entry for ${id5}: run node generator/tools/fonts.mjs`);
+    return { id: id5, ...FACES[id5], ...data2, roles: ROLES.filter((_2, i) => ids[i] === id5) };
+  });
+}
+function fontFaceCss(faces) {
+  const web = faces.map((f) => `@font-face{font-family:"${f.family}";font-style:normal;font-display:swap;font-weight:${f.weight};src:url(/${FONT_DIR}/${f.file}) format("woff2");unicode-range:${f.unicodeRange};}`);
+  const local = faces.flatMap((f) => [["regular", 400], ["bold", 700]].map(([cut, weight]) => {
+    const m = f.fallback[cut];
+    return `@font-face{font-family:"${fallbackName(f.family)}";font-style:normal;font-weight:${weight};src:${f.like[cut].map((n) => `local("${n}")`).join(",")};size-adjust:${m.size}%;ascent-override:${m.ascent}%;descent-override:${m.descent}%;line-gap-override:0%;}`;
+  }));
+  const stacks = faces.flatMap((f) => f.roles.map((role) => `--${role}:"${f.family}","${fallbackName(f.family)}",${f.like.generic};`));
+  return [...web, ...local, `:root{${stacks.join("")}}`].join("\n");
+}
+function preloadLinks(faces, content) {
+  const wanted = (f) => f.roles.includes("fd") || f.roles.includes("fb") || /<code[\s>]/.test(content);
+  return faces.filter(wanted).map((f) => `<link rel="preload" href="/${FONT_DIR}/${f.file}" as="font" type="font/woff2" crossorigin>`).join("\n");
+}
+var licenceFile = (id5) => `${id5}-OFL.txt`;
+
+// generator/lib/colour.mjs
+function rng(seed2) {
+  let a = seed2 >>> 0;
+  return () => {
+    a = a + 1831565813 >>> 0;
+    let t = a;
+    t = Math.imul(t ^ t >>> 15, t | 1);
+    t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+var between = (r, lo, hi) => Math.round(lo + r() * (hi - lo));
+var rgb = (hex2) => [1, 3, 5].map((i) => parseInt(hex2.slice(i, i + 2), 16));
+var hex = (c) => `#${c.map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, "0")).join("")}`;
+var mix = (a, b, t) => hex(rgb(a).map((v, i) => v + (rgb(b)[i] - v) * t));
+var rgba = (h2, a) => `rgba(${rgb(h2).join(",")},${a})`;
+var lin = (v) => {
+  const s = v / 255;
+  return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+};
+var lum = (h2) => {
+  const [r, g, b] = rgb(h2).map(lin);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+var contrast = (a, b) => {
+  const [x2, y2] = [lum(a), lum(b)].sort((p, q2) => q2 - p);
+  return (x2 + 0.05) / (y2 + 0.05);
+};
+var over = (fg, alpha, bg) => mix(bg, fg, alpha);
+var onColor = (bg) => contrast("#0b0b0c", bg) >= contrast("#ffffff", bg) ? "#0b0b0c" : "#ffffff";
+function rotate(h2, deg) {
+  let [r, g, b] = rgb(h2).map((v) => v / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), l3 = (max + min) / 2, d = max - min;
+  let hh = 0;
+  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l3 - 1));
+  if (d !== 0) hh = max === r ? (g - b) / d % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  hh = ((hh * 60 + deg) % 360 + 360) % 360;
+  const c = (1 - Math.abs(2 * l3 - 1)) * s, x2 = c * (1 - Math.abs(hh / 60 % 2 - 1)), m = l3 - c / 2;
+  [r, g, b] = hh < 60 ? [c, x2, 0] : hh < 120 ? [x2, c, 0] : hh < 180 ? [0, c, x2] : hh < 240 ? [0, x2, c] : hh < 300 ? [x2, 0, c] : [c, 0, x2];
+  return hex([r, g, b].map((v) => (v + m) * 255));
+}
+
+// generator/lib/field.mjs
+var FIELD_PEAK = { mesh: 0.85, aurora: 0.64, rays: 0.2, contour: 0.22, grid: 0.3, none: 0 };
+function field(kind, seed2, t, strength) {
+  const r = rng(seed2), a = (h2, v) => rgba(h2, Math.min(1, v * strength));
+  const hues = [t.brand, t.accent, rotate(t.brand, -between(r, 14, 30)), rotate(t.accent, between(r, 14, 30))];
+  if (kind === "none") return "none";
+  if (kind === "mesh") {
+    return Array.from({ length: 5 }, (_2, i) => {
+      const x2 = between(r, 0, 100), y2 = between(r, 0, 100), sx = between(r, 26, 44), sy = between(r, 16, 24);
+      const at2 = (yy) => `radial-gradient(${sx}% ${sy}% at ${x2}% ${yy}%, ${a(hues[i % 4], 0.62 - i * 0.06)} 0, transparent 100%) 0 0/100% 100%`;
+      return [at2(y2), ...y2 < sy ? [at2(y2 + 100)] : y2 > 100 - sy ? [at2(y2 - 100)] : []].join(",");
+    }).join(",");
+  }
+  if (kind === "aurora") {
+    const n = between(r, 5, 8);
+    const stops = Array.from({ length: n + 1 }, (_2, i) => `${a(hues[(i + between(r, 0, 3)) % 4], i % 2 ? 0.08 : 0.3 + r() * 0.34)} ${Math.round(i / n * 100)}%`);
+    return `linear-gradient(90deg, ${stops.join(",")})`;
+  }
+  if (kind === "rays") {
+    const x2 = between(r, 8, 92), step = between(r, 5, 11);
+    return `repeating-conic-gradient(from ${between(r, 0, 90)}deg at ${x2}% -8%, ${a(t.brand, 0.2)} 0deg, transparent ${step}deg, ${a(t.accent, 0.12)} ${step * 2}deg, transparent ${step * 3}deg)`;
+  }
+  if (kind === "contour") {
+    return Array.from({ length: 3 }, (_2, i) => {
+      const gap = between(r, 22, 46);
+      return `repeating-radial-gradient(circle at ${between(r, 0, 100)}% ${between(r, 0, 100)}%, transparent 0 ${gap}px, ${a(i ? t.brand : t.accent, 0.22)} ${gap}px ${gap + 1}px)`;
+    }).join(",");
+  }
+  if (kind === "grid") {
+    const g = between(r, 24, 44);
+    return `linear-gradient(${a(t.brand, 0.2)} 1px, transparent 1px) 0 0/${g}px ${g}px,linear-gradient(90deg, ${a(t.brand, 0.2)} 1px, transparent 1px) 0 0/${g}px ${g}px,linear-gradient(${a(t.brand, 0.3)} 1px, transparent 1px) 0 0/${g * 5}px ${g * 5}px,linear-gradient(90deg, ${a(t.brand, 0.3)} 1px, transparent 1px) 0 0/${g * 5}px ${g * 5}px`;
+  }
+  throw new Error(`texture.field: unknown value ${JSON.stringify(kind)}`);
+}
+
+// generator/lib/tokens.mjs
+var THEMES = ["light", "dark"];
+var NEUTRAL = {
+  cool: { light: ["#f3f5f9", "#0e1420"], dark: ["#0a0d14", "#eef1f7"] },
+  warm: { light: ["#f6f1e7", "#1c1710"], dark: ["#12100c", "#f3ede0"] }
+};
+var BODY = 7;
+var TEXT = 4.5;
+var SHAPE = 3;
+var HUE_SWING = [0, 14, 30];
+var RADIUS = { sharp: [0, 0, 0], soft: [8, 14, 6], round: [18, 28, 999] };
+var BORDER = { none: "0px", hairline: "1px", strong: "2px" };
+var DENSITY = { compact: 0.78, regular: 1, airy: 1.28 };
+var GRAIN = { none: [0, 128], fine: [0.28, 128], coarse: [0.42, 168] };
+var BLUR = { low: 8, mid: 20, high: 38 };
+function fieldBackdrops(t, design, strength) {
+  const peak = Math.min(1, FIELD_PEAK[design.texture.field] * strength);
+  if (peak === 0) return [t.bg];
+  const hues = HUE_SWING.flatMap((d) => [rotate(t.brand, -d), rotate(t.accent, d)]);
+  return [t.bg, ...hues.map((h2) => over(h2, peak, t.bg))];
+}
+function legible(colour2, ink, surfaces, target) {
+  for (let step = 0; step <= 1.0001; step += 0.04) {
+    const c = mix(colour2, ink, Math.min(1, step));
+    if (surfaces.every((s) => contrast(c, s) >= target)) return c;
+  }
+  return ink;
+}
+function tone(ink, bg, surfaces, onGround, onAny) {
+  for (let step = 0.6; step > 0; step -= 0.02) {
+    const c = mix(ink, bg, step);
+    if (contrast(c, bg) >= onGround && surfaces.every((s) => contrast(c, s) >= onAny)) return c;
+  }
+  return ink;
+}
+function baseTokens(design, theme, { surfaces, ground }) {
+  const [bg, ink] = ground ?? NEUTRAL[design.palette.neutral][theme];
+  const accent = design.palette.accent[theme], brand2 = design.palette.brand[theme], dark = theme === "dark";
+  const code = dark ? mix(bg, "#000000", 0.35) : mix(bg, "#ffffff", 0.55);
+  const all = [bg, code, ...surfaces];
+  return {
+    bg,
+    ink,
+    accent,
+    brand: brand2,
+    onAccent: onColor(accent),
+    "accent-ink": legible(accent, ink, all, TEXT),
+    "brand-ink": legible(brand2, ink, all, TEXT),
+    muted: tone(ink, bg, all, BODY + 0.2, TEXT + 0.1),
+    faint: tone(ink, bg, all, TEXT + 0.3, TEXT),
+    line: rgba(ink, dark ? 0.16 : 0.14),
+    line2: rgba(ink, dark ? 0.3 : 0.28),
+    surface: dark ? mix(bg, "#ffffff", 0.06) : mix(bg, "#ffffff", 0.7),
+    "surface-solid": dark ? mix(bg, "#ffffff", 0.08) : "#ffffff",
+    code,
+    del: legible(dark ? "#ff9db0" : "#a8123e", ink, all, TEXT),
+    str: legible(dark ? "#f6cf8a" : "#7a4d00", ink, all, TEXT),
+    track: rgba(ink, dark ? 0.12 : 0.1),
+    other: rgba(ink, dark ? 0.42 : 0.4)
+  };
+}
+function assertContrast(t, surfaces, where) {
+  const failures = [];
+  const need2 = (fg, bg, min, what) => {
+    const ratio = contrast(t[fg] ?? fg, bg);
+    if (ratio < min) failures.push(`${where}: ${what} is ${ratio.toFixed(2)}:1, needs ${min}:1`);
+  };
+  need2("ink", t.bg, BODY, "text on the page");
+  need2("onAccent", t.accent, TEXT, "text on the accent (palette.accent is too mid-toned for black or white text)");
+  need2("accent", t.bg, SHAPE, "the accent against the page (palette.accent is too close to the ground)");
+  for (const s of [t.bg, t.code, ...surfaces]) {
+    for (const fg of ["ink", "muted", "faint", "accent-ink", "brand-ink", "del", "str"]) need2(fg, s, TEXT, `${fg} on ${s}`);
+  }
+  if (failures.length > 0) throw new Error(`contrast:
+  ${failures.join("\n  ")}`);
+}
+var decls = (t) => Object.entries(t).map(([k, v]) => `--${k}:${v};`).join("");
+function paletteCss(tokens) {
+  const dark = `${decls(tokens.dark)}color-scheme:dark;--show-light:none;--show-dark:inline;`;
+  return [
+    `:root{${decls(tokens.light)}color-scheme:light;--show-light:inline;--show-dark:none;}`,
+    `@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){${dark}}}`,
+    `:root[data-theme="dark"]{${dark}}`
+  ].join("\n");
+}
+function shapeCss(design, grainUrl) {
+  const [r1, r2, r3] = RADIUS[design.shape.radius], [go, gs] = GRAIN[design.texture.grain];
+  return `:root{--r1:${r1}px;--r2:${r2}px;--r3:${r3}px;--bw:${BORDER[design.shape.border]};--d:${DENSITY[design.density]};--grain:url(${grainUrl});--grain-o:${go};--grain-s:${gs}px;}`;
+}
+var glassOver = (backdrops, [tint, alpha]) => backdrops.map((b) => over(tint, alpha, b));
+function fieldStrength(t, design, wanted, panels) {
+  for (let s = wanted; s > 0.05; s *= 0.9) {
+    const back = fieldBackdrops(t, design, s);
+    if ([...back, ...panels(back)].every((c) => contrast(t.ink, c) >= TEXT + 0.6)) return s;
+  }
+  return 0;
+}
+
+// generator/lib/css.mjs
+var BASE = `
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body.gh{margin:0;min-height:100vh;position:relative;isolation:isolate;overflow-x:clip;background:var(--bg);color:var(--ink);font:16px/1.6 var(--fb);--s:calc(var(--d) * 1rem)}
+.gh h1,.gh h2,.gh h3,.gh p,.gh figure,.gh pre,.gh dl,.gh dd{margin:0}
+.gh nav ul,.gh ul.bars,.gh ul.stats,.gh ul.features,.gh ul.doclinks,.gh ul.network,.gh ol.reasons,.gh .crumbs ol,.gh .side ul,.gh .toc ul{list-style:none;margin:0;padding:0}
+.gh a{color:inherit;text-underline-offset:.2em;text-decoration-thickness:1px}
+.gh a:focus-visible,.gh button:focus-visible,.gh summary:focus-visible,.gh pre:focus-visible,.gh .table:focus-visible,.gh .tab-i:focus-visible~.tab-l{outline:3px solid var(--accent-ink);outline-offset:3px}
+.gh code,.gh pre{font-family:var(--fm)}
+.gh h1,.gh h2,.gh h3{font-family:var(--fd);text-wrap:balance}
+.gh p{text-wrap:pretty}
+.gh main *,.gh header *,.gh footer *{min-width:0}
+.gh img{max-width:100%;height:auto}
+.gh .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.gh .skip{position:absolute;left:-999px;top:0;z-index:9;background:var(--bg);color:var(--ink);padding:.6rem 1rem}
+.gh .skip:focus{left:1rem}
+.gh .mark-light{display:var(--show-light)!important}
+.gh .mark-dark{display:var(--show-dark)!important}
+.gh .num{font-variant-numeric:tabular-nums}
+.gh .field,.gh .paper{position:fixed;inset:0;z-index:-1;pointer-events:none}
+.gh .field{background:var(--field)}
+.gh .grain{position:relative;isolation:isolate}
+.gh .grain::after{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;pointer-events:none;background:var(--grain) 0 0/var(--grain-s) var(--grain-s);opacity:var(--grain-o);mix-blend-mode:overlay}
+.gh .brand{display:inline-flex;align-items:center;gap:11px;text-decoration:none;color:var(--ink)}
+.gh .brand img{width:34px;height:34px}
+.gh .seg{display:none;padding:3px;gap:2px;border:1px solid var(--line2);border-radius:var(--r1)}
+.js .gh .seg{display:inline-flex}
+.gh .segbtn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border:0;border-radius:calc(var(--r1) * .7);background:transparent;color:var(--muted);cursor:pointer}
+.gh .segbtn:hover{color:var(--ink)}
+.gh .segbtn[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+.gh .tools{display:flex;align-items:center;gap:10px}
+.gh .menu{display:none;position:relative}
+.gh .menu summary{list-style:none;display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border:1px solid var(--line2);border-radius:var(--r1);cursor:pointer}
+.gh .menu summary::-webkit-details-marker{display:none}
+.gh .menu-nav{position:absolute;right:0;top:52px;z-index:8;width:min(84vw,300px);padding:10px;background:var(--surface-solid);border:1px solid var(--line2);border-radius:var(--r2);box-shadow:0 20px 50px rgba(0,0,0,.25)}
+.gh .menu-nav ul{display:block}
+.gh .menu-nav a{display:flex;align-items:center;min-height:44px;padding:0 12px;text-decoration:none;font-weight:600}
+.gh .menu-nav .seg{margin-top:8px;justify-content:space-between}
+.gh .diff{overflow-x:auto;white-space:pre}
+.gh .diff span{display:block}
+.gh .diff .str,.gh .diff .kw{display:inline}
+.gh .diff .gap{height:.7em}
+.gh .diff .del{color:var(--del)}
+.gh .diff .add{color:var(--accent-ink)}
+.gh .diff .cm{color:var(--faint)}
+.gh .diff .str{color:var(--str)}
+.gh .diff .kw{color:var(--brand-ink)}
+.gh .tabs .cmd{display:none}
+.gh .tabs .i1:checked~.cmds .c1,.gh .tabs .i2:checked~.cmds .c2,.gh .tabs .i3:checked~.cmds .c3,.gh .tabs .i4:checked~.cmds .c4{display:flex}
+.gh .tab-l{display:flex;gap:4px}
+.gh .tab-l label{cursor:pointer;min-height:44px;display:inline-flex;align-items:center;padding:0 14px;font:500 13px var(--fm);color:var(--muted)}
+.gh .tabs .i1:checked~.tab-l .l1,.gh .tabs .i2:checked~.tab-l .l2,.gh .tabs .i3:checked~.tab-l .l3,.gh .tabs .i4:checked~.tab-l .l4{color:var(--ink);box-shadow:inset 0 -2px 0 var(--accent-ink)}
+.gh .cmd{display:flex;align-items:center;justify-content:space-between;gap:12px;font:500 15px var(--fm)}
+.gh .cmd code{overflow-wrap:anywhere;padding:4px 0}
+.gh .cmd .prompt{color:var(--accent-ink)}
+.gh .copy{display:none;flex:none;align-items:center;justify-content:center;width:44px;height:44px;border:0;border-radius:var(--r1);background:transparent;color:var(--muted);cursor:pointer}
+.js .gh .copy{display:inline-flex}
+.gh .copy:hover{color:var(--ink)}
+.gh .bars .track{display:block;position:relative}
+.gh .bars .fill{display:block;width:var(--w);height:100%}
+.gh .deps{margin:0 0 20px;padding:14px 0;border:solid var(--line2);border-width:1px 0}
+.gh .deps-t{font:600 12px var(--fm);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.gh .deps dl{display:flex;flex-wrap:wrap;gap:8px 36px;margin:10px 0}
+.gh .deps dl div{display:flex;flex-direction:column-reverse}
+.gh .deps dt{font:500 14px var(--fm);overflow-wrap:anywhere}
+.gh .deps dd{font:600 30px/1.15 var(--fd)}
+.gh .deps .ours dd{color:var(--accent-ink)}
+.gh .deps-n time{white-space:nowrap}
+.gh .deps-n{font-size:14px;color:var(--muted)}
+.gh .updated{color:var(--faint);font-size:14px}
+.gh .src{overflow-wrap:anywhere}
+.gh .foot-links{display:flex;flex-wrap:wrap;gap:4px 18px}
+.gh .foot-links a,.gh .foot-line a{display:inline-flex;align-items:center;min-height:28px}
+@media (max-width:900px){.gh .wide{display:none}.gh .menu{display:block}}
+@media (prefers-reduced-motion:reduce){.gh *,.gh *::before,.gh *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+@media (prefers-reduced-transparency:reduce){.gh .field{display:none}.gh .panel,.gh .glass{background:var(--surface-solid);-webkit-backdrop-filter:none;backdrop-filter:none}}
+`;
+var PROSE = `
+.gh .prose>*+*,.gh .art>*+*{margin-top:1em}
+.gh .prose h2{font-size:clamp(24px,2.4vw,30px);line-height:1.2;letter-spacing:-.02em}
+.gh .prose h3,.gh .art h3{font-size:20px;line-height:1.3;margin-top:1.6em}
+.gh .prose li,.gh .art li{margin:.35em 0}
+.gh .prose ul,.gh .prose ol,.gh .art ul,.gh .art ol{padding-left:1.3rem}
+.gh .prose a,.gh .art a{color:var(--accent-ink)}
+.gh .prose code,.gh .art code{font-size:.88em;background:var(--code);padding:2px 6px;border-radius:calc(var(--r1) * .6);overflow-wrap:anywhere}
+.gh .prose pre,.gh .art pre{background:var(--code);border:1px solid var(--line);border-radius:var(--r1);padding:16px 18px;overflow-x:auto;font-size:14px;line-height:1.7}
+.gh .prose pre code,.gh .art pre code{background:none;padding:0;overflow-wrap:normal;font-size:inherit}
+.gh .table{overflow-x:auto;border:1px solid var(--line);border-radius:var(--r1);background:var(--code)}
+.gh .table table{border-collapse:collapse;width:100%;font-size:15px}
+.gh .table th,.gh .table td{text-align:left;vertical-align:top;padding:.6rem .8rem;border-top:1px solid var(--line)}
+.gh .table thead th{border-top:0}
+.gh picture{display:block}
+.gh .cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.gh .card h2{font:600 13px var(--fm);letter-spacing:.1em;text-transform:uppercase;color:var(--brand-ink)}
+@media (max-width:900px){.gh .cards{grid-template-columns:minmax(0,1fr)}}
+`;
+var DOCS = `
+.gh .shell{max-width:1240px;margin:0 auto;padding:0 24px}
+.gh .shell.docs{max-width:1340px;padding-top:32px;padding-bottom:48px;display:grid;grid-template-columns:250px minmax(0,1fr) 210px;gap:28px;align-items:start}
+.gh .shell.docs.no-toc{grid-template-columns:250px minmax(0,1fr)}
+.gh .shell.plain{max-width:820px;padding-top:48px;padding-bottom:64px}
+.gh .side{padding:10px;position:sticky;top:20px}
+.gh .grp{font:600 12px var(--fm);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);padding:14px 14px 6px}
+.gh .side a{display:flex;align-items:center;min-height:40px;padding:4px 14px;border-radius:var(--r1);color:var(--muted);text-decoration:none;font-size:15px;line-height:1.35}
+.gh .side a:hover{color:var(--ink)}
+.gh .side a[aria-current="page"]{background:var(--ink);color:var(--bg);font-weight:600}
+.gh .art{padding:44px 52px;line-height:1.7}
+.gh .art h1{font-size:clamp(2.1rem,4vw,3rem);line-height:1.08;letter-spacing:-.03em}
+.gh .art h2{font-size:27px;line-height:1.25;margin-top:1.6em;letter-spacing:-.015em}
+.gh .art .lede{font-size:19px;color:var(--muted)}
+.gh .meta{display:flex;gap:10px;flex-wrap:wrap;align-items:center;color:var(--faint);font-size:14px}
+.gh .meta .chip{font:500 13px var(--fm);padding:3px 10px;border:1px solid var(--line2);border-radius:var(--r3);color:var(--ink)}
+.gh .art .crumbs ol{padding:0;display:flex;flex-wrap:wrap;gap:6px;color:var(--faint);font-size:14px}
+.gh .crumbs li+li::before{content:"/";margin-right:6px}
+.gh .steps{padding-left:1.25rem}
+.gh .toc{position:sticky;top:20px}
+.gh .toc .grp{padding:6px 0 10px}
+.gh .toc a{display:block;color:var(--muted);text-decoration:none;font-size:14px;line-height:1.4;padding:6px 0 6px 14px;border-left:2px solid var(--line2)}
+.gh .toc a:hover{color:var(--ink);border-left-color:var(--accent-ink)}
+@media (max-width:1180px){.gh .shell.docs{grid-template-columns:230px minmax(0,1fr)}.gh .toc{display:none}}
+@media (max-width:900px){
+.gh .shell{padding:0 16px}
+.gh .shell.docs,.gh .shell.docs.no-toc{grid-template-columns:minmax(0,1fr)}
+.gh .side{position:static;order:2}
+.gh .art{padding:22px 20px}
+.gh .meta{flex-direction:column;align-items:flex-start;gap:4px}
+.gh .meta>[aria-hidden="true"]{display:none}
+}
+`;
+
+// generator/lib/templates/aurora.mjs
+var aurora_exports = {};
+__export(aurora_exports, {
+  css: () => css,
+  frame: () => frame,
+  home: () => home,
+  id: () => id,
+  tune: () => tune
+});
+
 // generator/lib/icons.mjs
 var ICONS = {
   light: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
@@ -3328,8 +3392,13 @@ function icon(name, size) {
 // generator/lib/parts.mjs
 var esc = escapeHtml;
 var KEYWORDS = /\b(import|from|export|const|let|new|await|async|function|return|require|use|fn|def)\b/g;
-var INSTALL = { npm: ["npm", (n) => `npm i ${n}`], "crates.io": ["crates.io", (n) => `cargo add ${n}`], pypi: ["PyPI", (n) => `pip install ${n}`], docker: ["Docker", (n) => `docker pull ${n}`] };
-var KINDS = { license: "Licence", speed: "Speed", "pure-rust": "Pure Rust", "no-c-toolchain": "No C toolchain", wasm: "WebAssembly", no_std: "no_std", maintenance: "Maintenance", "api-compat": "Same API" };
+var INSTALL = {
+  npm: ["npm", (n, v) => `npm install --save-exact ${n}@${v}`],
+  "crates.io": ["crates.io", (n, v) => `cargo add ${n}@=${v}`],
+  pypi: ["PyPI", (n, v) => `pip install ${n}==${v}`],
+  docker: ["Docker", (n) => `docker pull ${n}`]
+};
+var KINDS = { license: "Licence", speed: "Speed", "pure-rust": "Pure Rust", "no-c-toolchain": "No C toolchain", wasm: "WebAssembly", no_std: "no_std", maintenance: "Maintenance", "api-compat": "Same API", "supply-chain": "Supply chain" };
 function diffBlockLines(markdown) {
   const blocks = [...markdown.matchAll(/^```diff\n([\s\S]*?)^```/gm)].map((m) => m[1]);
   return new Set(blocks.flatMap((b) => b.split("\n").map((l3) => l3.trim())));
@@ -3347,7 +3416,7 @@ function installSnippets(packages, configured) {
   if (packages.length === 0) return [{ label: "Install", command: configured }];
   return packages.map((p) => {
     const [label, command] = INSTALL[p.registry];
-    return { label, command: command(p.name) };
+    return { label, command: command(p.name, p.version) };
   });
 }
 function codeLine(line) {
@@ -3364,7 +3433,7 @@ function heroText(site, text2, where) {
 var headline = (site) => heroText(site, site.hero.headline, "hero.headline");
 var lede = (site) => heroText(site, site.hero.lede, "hero.lede");
 function chips(site) {
-  const where = site.registry === void 0 ? "" : ` on ${esc(site.registry.label)}`;
+  const where = site.publishedOn === void 0 ? "" : ` on ${esc(site.publishedOn)}`;
   return `<p class="chips"><span class="chip live">v${esc(site.pkg.version)}${where}</span><span class="chip">${esc(site.pkg.license)}</span></p>`;
 }
 function actions(site) {
@@ -3389,7 +3458,8 @@ var sourceText = (url) => {
   return clip(`${u.host}${u.pathname}`.replace(/\/$/, ""), 48);
 };
 function replaces(site) {
-  return site.replaces.map((r) => ({
+  return site.replaces.map((r, i) => ({
+    dependencies: dependencyCounts(site.dependencies, i),
     name: r.name,
     version: r.reference_version,
     license: r.license,
@@ -3636,7 +3706,7 @@ function home(site) {
   const stats2 = stats(row2, (i) => i === big && row2.length === 3 ? "big grain" : "grain");
   const bench = hero === "chart" ? "" : `<section class="glass grain tile s7" id="benchmarks"><h2>Benchmarks</h2><p class="title">${escapeHtml(site.chart.title)}</p><p class="caption">${escapeHtml(site.chart.caption)}</p>${bars(site)}${chartFoot(site)}</section>`;
   const migrate = `<section class="glass grain tile ${hero === "chart" ? "s7" : "s5"}" id="install"><h2>Switch</h2><p class="title">Install and migrate</p>${hero === "code" ? "" : install(site, "tile")}${diff(site)}${hero === "chart" ? `<p class="caption cap-after">${escapeHtml(site.chart.caption)}</p>` : ""}</section>`;
-  const replaced = replaces(site).map((r) => `<section class="glass grain tile${hero === "chart" ? " s5" : ""}"><h2>Replaces</h2><p class="title">${r.title} <span class="lic">\xB7 ${escapeHtml(r.license)}</span></p>${r.benchmark}${r.reasons}</section>`).join("\n");
+  const replaced = replaces(site).map((r) => `<section class="glass grain tile${hero === "chart" ? " s5" : ""}"><h2>Replaces</h2><p class="title">${r.title} <span class="lic">\xB7 ${escapeHtml(r.license)}</span></p>${r.benchmark}${r.dependencies}${r.reasons}</section>`).join("\n");
   return `<main id="content" class="wrap${flip ? " flip" : ""}">
 <section class="hero"><div class="hero-text">${chips(site)}<h1>${headline(site)}</h1><p class="lede">${lede(site)}</p>${actions(site)}</div>
 <div class="hero-lead"><div class="glass grain lead-shell">${lead(site)}</div>${under}</div></section>
@@ -3841,7 +3911,7 @@ function home2(site) {
     ["Numbers", stats(rowStats(site), () => "")],
     ...site.addon.home.afterStats === "" ? [] : [["Live", `<div class="cell c12">${site.addon.home.afterStats}</div>`]],
     [hero === "chart" ? "Switch" : "Benchmarks", chart + install2],
-    ...replaces(site).map((r) => [`Replaces ${escapeHtml(r.name)}`, `<div class="cell c12"><h2>${r.title}, ${escapeHtml(r.license)}</h2>${r.benchmark}${r.reasons}</div>`]),
+    ...replaces(site).map((r) => [`Replaces ${escapeHtml(r.name)}`, `<div class="cell c12"><h2>${r.title}, ${escapeHtml(r.license)}</h2>${r.benchmark}${r.dependencies}${r.reasons}</div>`]),
     ...site.features === void 0 ? [] : [["Features", features(site)]],
     ["Read me", readme(site, "cell c12 panel")]
   ];
@@ -3985,7 +4055,7 @@ function css3() {
 }`;
 }
 function frame3(site, inner) {
-  const where = site.registry === void 0 ? "" : ` \xB7 ${escapeHtml(site.registry.label)}`;
+  const where = site.publishedOn === void 0 ? "" : ` \xB7 ${escapeHtml(site.publishedOn)}`;
   return `<div class="field" aria-hidden="true"></div><div class="paper" aria-hidden="true"></div>
 <div class="sheet">
 <div class="dateline"><span>Version ${escapeHtml(site.pkg.version)}${where}</span><span>${escapeHtml(site.pkg.license)}</span>${tools(site)}</div>
@@ -4001,7 +4071,7 @@ function home3(site) {
   const wide = rng(site.design.seed + 11)() > 0.5, { hero } = site.design, replaced = replaces(site);
   const slug = replaced.length === 0 ? escapeHtml(site.identity.category.title) : `Replaces ${replaced.map((r) => `${escapeHtml(r.name)} ${escapeHtml(r.version)}`).join(", ")}`;
   const switching = `<div class="${wide ? "w5" : "w7"}" id="install"><p class="kick">How to switch</p><h2>Install and migrate</h2>${hero === "code" ? "" : install(site, "col")}${diff(site)}</div>`;
-  const cases = replaced.map((r) => `<div class="${wide ? "w7" : "w5"}"><p class="kick">The case</p><h2>Why it replaces ${r.title}, ${escapeHtml(r.license)}</h2>${r.benchmark}${r.reasons}</div>`);
+  const cases = replaced.map((r) => `<div class="${wide ? "w7" : "w5"}"><p class="kick">The case</p><h2>Why it replaces ${r.title}, ${escapeHtml(r.license)}</h2>${r.benchmark}${r.dependencies}${r.reasons}</div>`);
   const first = cases.length === 0 ? switching.replace(/class="w[57]"/, 'class="w12"') : `${cases[0]}${switching}`;
   const chart = hero === "chart" ? "" : `<section class="cols" id="benchmarks"><figure class="bigchart"><p class="kick">Fig. 2 \xB7 Benchmarks</p><h2>${escapeHtml(site.chart.title)}</h2><p class="caption">${escapeHtml(site.chart.caption)}</p>${bars(site)}${chartFoot(site)}</figure></section>`;
   return `<main id="content">
@@ -4198,7 +4268,7 @@ function home4(site) {
     `<section class="sec">${tag(++n, "Measurements")}${stats(rowStats(site), () => "")}</section>`,
     site.addon.home.afterStats,
     hero === "chart" ? "" : `<section class="sec" id="benchmarks">${tag(++n, "Benchmark")}<h2>${escapeHtml(site.chart.title)}</h2><p class="caption">${escapeHtml(site.chart.caption)}</p>${bars(site)}${chartFoot(site)}</section>`,
-    ...replaced.length === 0 ? [`<section class="sec" id="install">${tag(++n, "Install")}<h2>Install and migrate</h2>${box}</section>`] : replaced.map((r, i) => `<section class="sec"${i === 0 ? ' id="install"' : ""}>${tag(++n, `Replaces ${escapeHtml(r.name)}`)}<h2>${r.title} \xB7 ${escapeHtml(r.license)}</h2>${r.benchmark}<div class="two"><div>${r.reasons}</div>${i === 0 ? box : ""}</div></section>`),
+    ...replaced.length === 0 ? [`<section class="sec" id="install">${tag(++n, "Install")}<h2>Install and migrate</h2>${box}</section>`] : replaced.map((r, i) => `<section class="sec"${i === 0 ? ' id="install"' : ""}>${tag(++n, `Replaces ${escapeHtml(r.name)}`)}<h2>${r.title} \xB7 ${escapeHtml(r.license)}</h2>${r.benchmark}${r.dependencies}<div class="two"><div>${r.reasons}</div>${i === 0 ? box : ""}</div></section>`),
     site.features === void 0 ? "" : `<section class="sec">${tag(++n, "Parts list")}${features(site)}</section>`
   ];
   return `<main id="content">
@@ -4322,7 +4392,7 @@ function makeSite({ config: config2, refresh: refresh2, siteJson: siteJson2, pkg
   checkHomepage(pkg2, config2.site.origin);
   const design = siteJson2.site_design, [first] = siteJson2.replaces;
   const repoUrl = repoWebUrl(pkg2.repository);
-  const registry = registryLinks(pkg2);
+  const registry = registryLinks(pkg2), published = publishedPackage(pkg2, siteJson2.packages);
   const urls = { repo: repoUrl, registry: registry?.url, apiDocs: registry?.apiDocs };
   const links = (list2, where) => list2.map(({ label, href }, i) => ({ label, href: fillTemplate(href, urls, `${where}[${i}].href`) }));
   const text2 = { name: config2.site.name, "replaces.name": first?.name, "replaces.version": first?.reference_version, "replaces.license": first?.license };
@@ -4331,9 +4401,11 @@ function makeSite({ config: config2, refresh: refresh2, siteJson: siteJson2, pkg
   const theme = themeCss({ host: new URL(config2.site.origin).host, design, faces });
   return {
     config: config2,
-    pkg: pkg2,
     repoUrl,
     registry,
+    // The version a visitor can install: the registry's, and the manifest's only before a first release.
+    pkg: published === void 0 ? pkg2 : { ...pkg2, version: published.version },
+    publishedOn: published === void 0 ? void 0 : registry?.label,
     design,
     faces,
     addon: addon2,
@@ -4341,6 +4413,7 @@ function makeSite({ config: config2, refresh: refresh2, siteJson: siteJson2, pkg
     name: config2.site.name,
     identity: siteJson2.identity,
     replaces: siteJson2.replaces,
+    dependencies: siteJson2.dependencies,
     network: siteJson2.network,
     install: installSnippets(siteJson2.packages, refresh2.installCommand),
     contact: refresh2.contact,

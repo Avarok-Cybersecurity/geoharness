@@ -7,6 +7,12 @@ All notable changes to GeoHarness are documented here. The format follows
 
 ### Added
 
+- Project sites: `.avarok/site.json` may carry `dependencies`, the measured number of packages that reach the user's
+  machine with the project and with each one it replaces. It is checked (whole numbers that add up, a date, counts of
+  the listed packages and versions, one per replaced package) and both numbers are shown with their versions, platform
+  and date; a count that is a lower bound says "at least" and why. A file without the key builds as before. The reason
+  kind `supply-chain` has a label.
+
 - Project sites: the new adapter `project` builds a software project's site with a generator shipped in the action
   (`generator/`, bundled as `dist/generator.mjs`), so a repository carries no copy of it and installs nothing. One
   input, `site_design.template` in the repository's generated `.avarok/site.json`, picks one of four templates, each
@@ -57,6 +63,12 @@ All notable changes to GeoHarness are documented here. The format follows
   192 geo.new checks onto GeoHarness with the evidence for each decision.
 
 ### Changed
+
+- Project sites show the version the registry has. The badge, the footer line, the structured data and the install
+  commands use `packages[].version` of `.avarok/site.json`, not the manifest, so a merge before the release no longer
+  advertises a version nobody can install. Install commands pin it exactly (`npm install --save-exact name@1.2.3`,
+  `cargo add name@=1.2.3`, `pip install name==1.2.3`) and wrap instead of scrolling out of view. A package no registry
+  lists yet no longer shows "on npm".
 
 - Lighthouse gate: performance must reach 99 (accessibility, best practices and SEO stay at 100), and a URL that
   misses any minimum after its 3 runs is measured 6 more times (`lhci collect --additive`, once) and judged on the

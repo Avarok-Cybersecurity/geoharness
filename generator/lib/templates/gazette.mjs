@@ -132,7 +132,7 @@ export function css() {
 }
 
 export function frame(site, inner) {
-  const where = site.registry === undefined ? '' : ` · ${esc(site.registry.label)}`;
+  const where = site.publishedOn === undefined ? '' : ` · ${esc(site.publishedOn)}`;
   return `<div class="field" aria-hidden="true"></div><div class="paper" aria-hidden="true"></div>
 <div class="sheet">
 <div class="dateline"><span>Version ${esc(site.pkg.version)}${where}</span><span>${esc(site.pkg.license)}</span>${chrome.tools(site)}</div>
@@ -149,7 +149,7 @@ export function home(site) {
   const wide = rng(site.design.seed + 11)() > 0.5, { hero } = site.design, replaced = h.replaces(site);
   const slug = replaced.length === 0 ? esc(site.identity.category.title) : `Replaces ${replaced.map((r) => `${esc(r.name)} ${esc(r.version)}`).join(', ')}`;
   const switching = `<div class="${wide ? 'w5' : 'w7'}" id="install"><p class="kick">How to switch</p><h2>Install and migrate</h2>${hero === 'code' ? '' : h.install(site, 'col')}${h.diff(site)}</div>`;
-  const cases = replaced.map((r) => `<div class="${wide ? 'w7' : 'w5'}"><p class="kick">The case</p><h2>Why it replaces ${r.title}, ${esc(r.license)}</h2>${r.benchmark}${r.reasons}</div>`);
+  const cases = replaced.map((r) => `<div class="${wide ? 'w7' : 'w5'}"><p class="kick">The case</p><h2>Why it replaces ${r.title}, ${esc(r.license)}</h2>${r.benchmark}${r.dependencies}${r.reasons}</div>`);
   const first = cases.length === 0 ? switching.replace(/class="w[57]"/, 'class="w12"') : `${cases[0]}${switching}`;
   const chart = hero === 'chart' ? '' : `<section class="cols" id="benchmarks"><figure class="bigchart"><p class="kick">Fig. 2 · Benchmarks</p><h2>${esc(site.chart.title)}</h2><p class="caption">${esc(site.chart.caption)}</p>${h.bars(site)}${h.chartFoot(site)}</figure></section>`;
   return `<main id="content">

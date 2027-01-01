@@ -188,7 +188,7 @@ export function home(site) {
     ['Numbers', h.stats(h.rowStats(site), () => '')],
     ...(site.addon.home.afterStats === '' ? [] : [['Live', `<div class="cell c12">${site.addon.home.afterStats}</div>`]]),
     [hero === 'chart' ? 'Switch' : 'Benchmarks', chart + install],
-    ...h.replaces(site).map((r) => [`Replaces ${esc(r.name)}`, `<div class="cell c12"><h2>${r.title}, ${esc(r.license)}</h2>${r.benchmark}${r.reasons}</div>`]),
+    ...h.replaces(site).map((r) => [`Replaces ${esc(r.name)}`, `<div class="cell c12"><h2>${r.title}, ${esc(r.license)}</h2>${r.benchmark}${r.dependencies}${r.reasons}</div>`]),
     ...(site.features === undefined ? [] : [['Features', h.features(site)]]),
     ['Read me', h.readme(site, 'cell c12 panel')],
   ];
