@@ -5,7 +5,7 @@
 export const BASE = `
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
-body.gh{margin:0;min-height:100vh;position:relative;isolation:isolate;overflow-x:clip;background:var(--bg);color:var(--ink);font:16px/1.6 var(--fb);--s:calc(var(--d) * 1rem)}
+body.gh{margin:0;min-height:100vh;position:relative;isolation:isolate;overflow-x:clip;overflow-wrap:break-word;background:var(--bg);color:var(--ink);font:16px/1.6 var(--fb);--s:calc(var(--d) * 1rem)}
 .gh h1,.gh h2,.gh h3,.gh p,.gh figure,.gh pre,.gh dl,.gh dd{margin:0}
 .gh nav ul,.gh ul.bars,.gh ul.stats,.gh ul.features,.gh ul.doclinks,.gh ul.network,.gh ol.reasons,.gh .crumbs ol,.gh .side ul,.gh .toc ul{list-style:none;margin:0;padding:0}
 .gh a{color:inherit;text-underline-offset:.2em;text-decoration-thickness:1px}

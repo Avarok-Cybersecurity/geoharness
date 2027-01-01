@@ -108,3 +108,7 @@ test('each template is its own layout: no two share their rules or their home pa
   const seen = new Set(TEMPLATE_IDS.map((id) => skeleton(home(id))));
   assert.equal(seen.size, TEMPLATE_IDS.length);
 });
+
+test('on every page of every template a word longer than the line breaks', () => {
+  for (const id of TEMPLATE_IDS) for (const html of all(id)) assert.match(html, /body\.gh\{[^}]*overflow-wrap:break-word/, id);
+});
