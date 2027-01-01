@@ -103,6 +103,8 @@ All notable changes to GeoHarness are documented here. The format follows
 
 ### Fixed
 
+- Project sites: a word longer than the line, such as a chain of calls in a benchmark title, breaks instead of making a
+  narrow page scroll sideways.
 - A site with probe redirects on could not issue its first certificate. `.pem` and `.key` are paths scanners probe,
   so a site that serves no certificate yet answers the 302 to `probe-redirect` for them, not a 404, and the
   certificates stage stopped on the unexpected status. That redirect now reads as "no certificate served", exactly as
