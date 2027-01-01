@@ -2853,6 +2853,10 @@ function lighthouseRc(urls, blankPage, runs) {
 var LOCAL_READY = { intervalMs: 1e3, timeoutMs: 18e4, requestTimeoutMs: 5e3 };
 var LOCAL_IP = "127.0.0.1";
 var OUTPUT_TAIL_CHARS = 4e3;
+var PORT_ATTEMPTS = 5;
+var PORT_TAKEN = /address already in use|EADDRINUSE/i;
+var PortTakenError = class extends Error {
+};
 async function serverArgs(ctx, port, inspectorPort, persistTo) {
   const common = [
     "--ip",
@@ -2883,8 +2887,11 @@ async function waitReady(ctx, running, url) {
   const deadline = ctx.io.clock.nowMs() + LOCAL_READY.timeoutMs;
   for (; ; ) {
     let last;
-    if (exit !== void 0) throw new Error(`wrangler exited with ${exit} before serving ${url}:
-${tail(running)}`);
+    if (exit !== void 0) {
+      const message = `wrangler exited with ${exit} before serving ${url}:
+${tail(running)}`;
+      throw PORT_TAKEN.test(running.output()) ? new PortTakenError(message) : new Error(message);
+    }
     try {
       const r = await ctx.io.http.request({ method: "GET", url, headers: { accept: "text/html" }, timeoutMs: LOCAL_READY.requestTimeoutMs, redirect: "manual" });
       if (r.status === 200) return;
@@ -2899,7 +2906,7 @@ ${tail(running)}`);
     await ctx.io.clock.sleep(LOCAL_READY.intervalMs);
   }
 }
-async function withLocalServer(ctx, firstPath, body) {
+async function startServer(ctx, firstPath) {
   const port = await ctx.io.net.freePort();
   const inspectorPort = await ctx.io.net.freePort();
   const persistTo = await ctx.io.fs.makeTempDir(ctx.inputs.stateDir, "wrangler-dev-");
@@ -2913,9 +2920,28 @@ async function withLocalServer(ctx, firstPath, body) {
     redact: [ctx.inputs.apiToken],
     stream: false
   });
+  const origin = `http://${LOCAL_IP}:${port}`;
   try {
-    const origin = `http://${LOCAL_IP}:${port}`;
     await waitReady(ctx, running, `${origin}${firstPath}`);
+  } catch (e) {
+    await running.stop();
+    throw e;
+  }
+  return { running, origin };
+}
+async function startOnFreePorts(ctx, firstPath) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await startServer(ctx, firstPath);
+    } catch (e) {
+      if (!(e instanceof PortTakenError) || attempt === PORT_ATTEMPTS) throw e;
+      ctx.io.log.info(`a port was taken before the local server had it; trying others (${attempt} of ${PORT_ATTEMPTS})`);
+    }
+  }
+}
+async function withLocalServer(ctx, firstPath, body) {
+  const { running, origin } = await startOnFreePorts(ctx, firstPath);
+  try {
     ctx.io.log.info(`local server ready at ${origin}`);
     return await body(origin);
   } finally {

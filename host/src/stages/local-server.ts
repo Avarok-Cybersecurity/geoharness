@@ -8,6 +8,12 @@ export const LOCAL_READY = { intervalMs: 1000, timeoutMs: 180_000, requestTimeou
 const LOCAL_IP = '127.0.0.1';
 /** How much of the server's output an error message carries. */
 const OUTPUT_TAIL_CHARS = 4000;
+/** A free port can be taken between asking for it and the server binding it: then another is asked for. */
+export const PORT_ATTEMPTS = 5;
+const PORT_TAKEN = /address already in use|EADDRINUSE/i;
+
+/** The server ended before it served anything, because another program holds a port it was given. */
+class PortTakenError extends Error {}
 
 /**
  * Arguments for a local, account-free server of exactly what will be deployed: `wrangler dev --local` on the
@@ -37,7 +43,10 @@ async function waitReady(ctx: StageContext, running: Running, url: string): Prom
   const deadline = ctx.io.clock.nowMs() + LOCAL_READY.timeoutMs;
   for (;;) {
     let last: string;
-    if (exit !== undefined) throw new Error(`wrangler exited with ${exit} before serving ${url}:\n${tail(running)}`);
+    if (exit !== undefined) {
+      const message = `wrangler exited with ${exit} before serving ${url}:\n${tail(running)}`;
+      throw PORT_TAKEN.test(running.output()) ? new PortTakenError(message) : new Error(message);
+    }
     try {
       const r = await ctx.io.http.request({ method: 'GET', url, headers: { accept: 'text/html' }, timeoutMs: LOCAL_READY.requestTimeoutMs, redirect: 'manual' });
       if (r.status === 200) return;
@@ -52,11 +61,10 @@ async function waitReady(ctx: StageContext, running: Running, url: string): Prom
   }
 }
 
-/**
- * Serves the processed output locally like Cloudflare will, runs `body` against its origin, and always stops
- * the server's whole process tree afterwards — on success, failure or timeout.
- */
-export async function withLocalServer<T>(ctx: StageContext, firstPath: string, body: (origin: string) => Promise<T>): Promise<T> {
+interface LocalServer { running: Running; origin: string }
+
+/** Starts the server on two free ports and waits until it serves `firstPath`; a server that does not is stopped. */
+async function startServer(ctx: StageContext, firstPath: string): Promise<LocalServer> {
   const port = await ctx.io.net.freePort();
   const inspectorPort = await ctx.io.net.freePort();
   const persistTo = await ctx.io.fs.makeTempDir(ctx.inputs.stateDir, 'wrangler-dev-');
@@ -68,9 +76,34 @@ export async function withLocalServer<T>(ctx: StageContext, firstPath: string, b
     // cwd is the temp dir: wrangler writes .wrangler/{tmp,cache} into its working directory, never into the site.
     cwd: persistTo, env: { WRANGLER_SEND_METRICS: 'false' }, redact: [ctx.inputs.apiToken], stream: false,
   });
+  const origin = `http://${LOCAL_IP}:${port}`;
   try {
-    const origin = `http://${LOCAL_IP}:${port}`;
     await waitReady(ctx, running, `${origin}${firstPath}`);
+  } catch (e) {
+    await running.stop();
+    throw e;
+  }
+  return { running, origin };
+}
+
+async function startOnFreePorts(ctx: StageContext, firstPath: string): Promise<LocalServer> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await startServer(ctx, firstPath);
+    } catch (e) {
+      if (!(e instanceof PortTakenError) || attempt === PORT_ATTEMPTS) throw e;
+      ctx.io.log.info(`a port was taken before the local server had it; trying others (${attempt} of ${PORT_ATTEMPTS})`);
+    }
+  }
+}
+
+/**
+ * Serves the processed output locally like Cloudflare will, runs `body` against its origin, and always stops
+ * the server's whole process tree afterwards — on success, failure or timeout.
+ */
+export async function withLocalServer<T>(ctx: StageContext, firstPath: string, body: (origin: string) => Promise<T>): Promise<T> {
+  const { running, origin } = await startOnFreePorts(ctx, firstPath);
+  try {
     ctx.io.log.info(`local server ready at ${origin}`);
     return await body(origin);
   } finally {

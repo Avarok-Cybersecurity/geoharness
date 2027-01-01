@@ -103,6 +103,8 @@ All notable changes to GeoHarness are documented here. The format follows
 
 ### Fixed
 
+- Lighthouse stage: when another program takes a port before the local server has it, the server is started on others,
+  five times at most.
 - Project sites: a word longer than the line, such as a chain of calls in a benchmark title, breaks instead of making a
   narrow page scroll sideways.
 - A site with probe redirects on could not issue its first certificate. `.pem` and `.key` are paths scanners probe,
