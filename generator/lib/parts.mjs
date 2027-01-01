@@ -6,12 +6,17 @@
 import { clip, escapeHtml } from './markdown.mjs';
 import { fillWith } from './config.mjs';
 import { icon } from './icons.mjs';
+import { dependencyCounts } from './dependencies.mjs';
 
 const esc = escapeHtml;
 const KEYWORDS = /\b(import|from|export|const|let|new|await|async|function|return|require|use|fn|def)\b/g;
-// How a registry installs a package; any other registry shows the repository's refresh.toml installCommand.
-const INSTALL = { npm: ['npm', (n) => `npm i ${n}`], 'crates.io': ['crates.io', (n) => `cargo add ${n}`], pypi: ['PyPI', (n) => `pip install ${n}`], docker: ['Docker', (n) => `docker pull ${n}`] };
-const KINDS = { license: 'Licence', speed: 'Speed', 'pure-rust': 'Pure Rust', 'no-c-toolchain': 'No C toolchain', wasm: 'WebAssembly', no_std: 'no_std', maintenance: 'Maintenance', 'api-compat': 'Same API' };
+// How a registry installs exactly the published version; any other registry shows the repository's refresh.toml
+// installCommand. Docker has no version in site.json (a tag such as "latest" pins nothing), so it shows the name.
+const INSTALL = {
+  npm: ['npm', (n, v) => `npm install --save-exact ${n}@${v}`], 'crates.io': ['crates.io', (n, v) => `cargo add ${n}@=${v}`],
+  pypi: ['PyPI', (n, v) => `pip install ${n}==${v}`], docker: ['Docker', (n) => `docker pull ${n}`],
+};
+const KINDS = { license: 'Licence', speed: 'Speed', 'pure-rust': 'Pure Rust', 'no-c-toolchain': 'No C toolchain', wasm: 'WebAssembly', no_std: 'no_std', maintenance: 'Maintenance', 'api-compat': 'Same API', 'supply-chain': 'Supply chain' };
 
 /** The diff blocks (```diff) of a markdown text, as trimmed lines. */
 export function diffBlockLines(markdown) {
@@ -33,7 +38,7 @@ export function installSnippets(packages, configured) {
   if (packages.length === 0 && configured === undefined) throw new Error('refresh.toml installCommand: required, .avarok/site.json lists no packages');
   if (packages.length > 0 && configured !== undefined) throw new Error('refresh.toml installCommand: remove it; the install commands come from the packages in .avarok/site.json');
   if (packages.length === 0) return [{ label: 'Install', command: configured }];
-  return packages.map((p) => { const [label, command] = INSTALL[p.registry]; return { label, command: command(p.name) }; });
+  return packages.map((p) => { const [label, command] = INSTALL[p.registry]; return { label, command: command(p.name, p.version) }; });
 }
 
 function codeLine(line) {
@@ -52,7 +57,7 @@ export const headline = (site) => heroText(site, site.hero.headline, 'hero.headl
 export const lede = (site) => heroText(site, site.hero.lede, 'hero.lede');
 
 export function chips(site) {
-  const where = site.registry === undefined ? '' : ` on ${esc(site.registry.label)}`;
+  const where = site.publishedOn === undefined ? '' : ` on ${esc(site.publishedOn)}`;
   return `<p class="chips"><span class="chip live">v${esc(site.pkg.version)}${where}</span><span class="chip">${esc(site.pkg.license)}</span></p>`;
 }
 
@@ -85,9 +90,10 @@ export const stats = (list, classOf) => `<ul class="stats n${list.length}" aria-
   `<li class="${classOf(i)}"><strong class="num">${esc(s.value)}</strong><span class="lab">${esc(s.label)}</span><span class="sub">${esc(s.sub)}</span></li>`).join('')}</ul>`;
 
 const sourceText = (url) => { const u = new URL(url); return clip(`${u.host}${u.pathname}`.replace(/\/$/, ''), 48); };
-/** What the project replaces: one entry per replaced package, each with its sourced reasons. */
+/** What the project replaces: one entry per replaced package, each with its sourced reasons and both dependency counts. */
 export function replaces(site) {
-  return site.replaces.map((r) => ({
+  return site.replaces.map((r, i) => ({
+    dependencies: dependencyCounts(site.dependencies, i),
     name: r.name, version: r.reference_version, license: r.license,
     title: `<a href="${esc(r.url)}">${esc(r.name)}</a> ${esc(r.reference_version)}`,
     benchmark: r.benchmark === null ? '' : `<p class="bench-line">${esc(r.benchmark.headline)} <a class="src" href="${esc(r.benchmark.source)}">${esc(sourceText(r.benchmark.source))}</a></p>`,

@@ -7,9 +7,9 @@ import { parse as parseToml } from 'smol-toml';
 export const MANIFESTS = ['package.json', 'Cargo.toml', 'pyproject.toml'];
 
 const REGISTRIES = {
-  npm: { label: 'npm', url: (n) => `https://www.npmjs.com/package/${n}` },
-  crates: { label: 'crates.io', url: (n) => `https://crates.io/crates/${n}`, apiDocs: (n) => `https://docs.rs/${n}` },
-  pypi: { label: 'PyPI', url: (n) => `https://pypi.org/project/${n}/` },
+  npm: { id: 'npm', label: 'npm', url: (n) => `https://www.npmjs.com/package/${n}` },
+  crates: { id: 'crates.io', label: 'crates.io', url: (n) => `https://crates.io/crates/${n}`, apiDocs: (n) => `https://docs.rs/${n}` },
+  pypi: { id: 'pypi', label: 'PyPI', url: (n) => `https://pypi.org/project/${n}/` },
 };
 
 /**
@@ -104,6 +104,19 @@ export function registryLinks(pkg) {
   const r = REGISTRIES[pkg.registry];
   if (r === undefined) return undefined;
   return { label: r.label, url: r.url(pkg.name), apiDocs: r.apiDocs?.(pkg.name) };
+}
+
+// npm names are exact; PyPI and crates.io treat - and _ (PyPI also . and case) as the same.
+const sameName = (registry, name) => (registry === 'npm' ? name : name.toLowerCase().replace(/[-_.]+/g, '-'));
+
+/**
+ * The entry of .avarok/site.json `packages` for the manifest's package: what the registry has. The
+ * manifest can be ahead of it between a merge and a release. A manifest marked private is matched by
+ * name alone. undefined when no registry has the package yet.
+ */
+export function publishedPackage(pkg, packages) {
+  const id = REGISTRIES[pkg.registry]?.id;
+  return packages.find((p) => (id === undefined || p.registry === id) && sameName(p.registry, p.name) === sameName(p.registry, pkg.name));
 }
 
 /** The manifest's homepage must be the site GeoHarness deploys (with or without its "/"). */

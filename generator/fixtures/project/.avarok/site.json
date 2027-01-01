@@ -1,4 +1,26 @@
 {
+  "dependencies": {
+    "measured_at": "2027-01-01",
+    "other_targets": [],
+    "ours": {
+      "compiled_in": 0,
+      "installed": 0,
+      "name": "quillpool",
+      "registry": "npm",
+      "total": 0,
+      "version": "0.3.0"
+    },
+    "platform": "x86_64-unknown-linux-gnu",
+    "summary": "dependencies: 0, inkpool at least 12",
+    "target": {
+      "compiled_in": null,
+      "installed": 9,
+      "name": "inkpool",
+      "registry": "npm",
+      "total": 12,
+      "version": "2.4.0"
+    }
+  },
   "generated": "Generated from city.yaml in https://github.com/Avarok-Cybersecurity/avarok-map. Do not edit; open a pull request there.",
   "generated_from": "0000000000000000000000000000000000000000",
   "identity": {
@@ -78,6 +100,11 @@
           "kind": "api-compat",
           "source": "https://example.com/quillpool/docs/compat.md",
           "text": "The same options and events; one row per member in the compatibility table."
+        },
+        {
+          "kind": "supply-chain",
+          "source": "https://example.com/quillpool/dependencies.json",
+          "text": "0 dependencies on all levels; inkpool 2.4.0 has at least 12"
         }
       ],
       "reference_version": "2.4.0",

@@ -127,15 +127,43 @@ with the pair and its ratio.
       "reasons_obsoleted": [ { "kind": "license", "text": "…", "source": "https://…" } ] }
   ],
   "packages": [ { "registry": "crates.io", "name": "…", "url": "https://…", "version": "…" } ],
+  "dependencies": {
+    "ours": { "registry": "crates.io", "name": "…", "version": "…", "total": 0, "installed": 0, "compiled_in": 0 },
+    "target": { "registry": "crates.io", "name": "…", "version": "…", "total": 2, "installed": 2, "compiled_in": null },
+    "other_targets": [], "platform": "x86_64-unknown-linux-gnu", "measured_at": "2027-01-01", "summary": "…"
+  },
   "network": [ { "id": "…", "name": "…", "tagline": "…", "headline": "…", "site": "https://…" } ]
 }
 ```
 
-Every key is required and unknown keys are errors. `site_design` may be `null` (the project has no site, and the build
+Every key except `dependencies` is required and unknown keys are errors. `site_design` may be `null` (the project has no site, and the build
 stops saying so) and a `benchmark` may be `null` (no benchmark line is shown). `replaces`, `packages` and `network` may
-be empty. `packages[].registry` is `crates.io`, `npm`, `pypi` or `docker`, and gives the install command
-(`cargo add`, `npm i`, `pip install`, `docker pull`); with no packages, `refresh.toml` must name `installCommand`.
+be empty. `packages[].registry` is `crates.io`, `npm`, `pypi` or `docker`, and gives the install command; with no packages,
+`refresh.toml` must name `installCommand`.
 Every reason's `source` is an absolute https URL and is shown as a link beside the reason.
+
+### The version shown
+
+`packages[].version` is the version the registry has, and the manifest can be ahead of it between a merge and a release.
+So the version badge, the page footer, the structured data and the install commands all use `packages[].version`, and the
+commands pin it exactly: `npm install --save-exact name@1.2.3`, `cargo add name@=1.2.3`, `pip install name==1.2.3`
+(`docker pull name` has no version). A package that is not in `packages` keeps the manifest's version, and the badge
+names no registry. Text from `README.md` and `docs/` is shown as it is written, its install commands included.
+
+### Dependency counts
+
+`dependencies` says how many other packages reach the user's machine, on all levels, with the project's package (`ours`)
+and with each one it replaces: `target` for the first entry of `replaces`, `other_targets` for the rest, in order. The
+page shows both numbers beside each replaced package, with their versions, the platform and the date, and nothing that
+is not in this table. It shows them as they are, also when ours is the larger one.
+
+- `total` is the number shown; `null` shows "not counted", and then `installed` and `compiled_in` are `null` too.
+- `compiled_in` is `null` when what is built into the package is not published in full. The total is then a lower bound:
+  the page says "at least" and why.
+- `ours` must be one of `packages`, in the same version, and there must be one count per entry of `replaces`; anything
+  else stops the build.
+- The key may be absent or `null`: the page then has no such block. `target` is `null` for a project that replaces
+  nothing.
 
 ## refresh.toml
 

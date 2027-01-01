@@ -186,7 +186,7 @@ export function home(site) {
     hero === 'chart' ? '' : `<section class="sec" id="benchmarks">${tag(++n, 'Benchmark')}<h2>${esc(site.chart.title)}</h2><p class="caption">${esc(site.chart.caption)}</p>${h.bars(site)}${h.chartFoot(site)}</section>`,
     ...(replaced.length === 0
       ? [`<section class="sec" id="install">${tag(++n, 'Install')}<h2>Install and migrate</h2>${box}</section>`]
-      : replaced.map((r, i) => `<section class="sec"${i === 0 ? ' id="install"' : ''}>${tag(++n, `Replaces ${esc(r.name)}`)}<h2>${r.title} · ${esc(r.license)}</h2>${r.benchmark}<div class="two"><div>${r.reasons}</div>${i === 0 ? box : ''}</div></section>`)),
+      : replaced.map((r, i) => `<section class="sec"${i === 0 ? ' id="install"' : ''}>${tag(++n, `Replaces ${esc(r.name)}`)}<h2>${r.title} · ${esc(r.license)}</h2>${r.benchmark}${r.dependencies}<div class="two"><div>${r.reasons}</div>${i === 0 ? box : ''}</div></section>`)),
     site.features === undefined ? '' : `<section class="sec">${tag(++n, 'Parts list')}${h.features(site)}</section>`,
   ];
   return `<main id="content">

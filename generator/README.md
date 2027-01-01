@@ -10,6 +10,7 @@ runs it as `adapter: project`; the shipped copy is `dist/generator.mjs`, bundled
 | `build.mjs` | All file, git and directory I/O: reads the repository, writes the site. |
 | `lib/assemble.mjs` | The whole site from the contents of its inputs; pure, so tests build without a disk. |
 | `lib/design.mjs`, `lib/sitejson.mjs`, `lib/config.mjs` | The schemas of the design, `.avarok/site.json` and `refresh.toml`: required keys, unknown keys, dotted paths, no defaults. |
+| `lib/dependencies.mjs` | The dependency counts of `.avarok/site.json`: their schema, their rules and the block a page shows. |
 | `lib/tokens.mjs`, `lib/colour.mjs` | The colours of a theme derived from the palette, and the contrast gate. |
 | `lib/field.mjs`, `lib/grain.mjs` | The seeded background field (CSS gradients) and grain tile (PNG). |
 | `lib/fonts.mjs`, `lib/font-data.mjs`, `fonts/` | The type pairings, their measured fallback metrics, and the vendored files with their licences. |

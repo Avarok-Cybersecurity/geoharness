@@ -25,13 +25,13 @@ test('a project that replaces nothing cannot use {replaces.name}', () => {
 });
 
 test('install snippets come from the packages in site.json, one tab per registry, each with a labelled copy button', () => {
-  assert.deepEqual(site.install, [{ label: 'npm', command: 'npm i @avarok/vortex' }]);
+  assert.deepEqual(site.install, [{ label: 'npm', command: 'npm install --save-exact @avarok/vortex@0.1.1' }]);
   const one = h.install(site, 'a');
-  assert.match(one, /<div class="install"><div class="cmds"><div class="cmd c1"><code><span class="prompt" aria-hidden="true">\$<\/span> npm i @avarok\/vortex<\/code><button class="copy" type="button" data-copy="npm i @avarok\/vortex" aria-label="Copy the npm install command" aria-describedby="copy-a">/);
+  assert.match(one, /<div class="install"><div class="cmds"><div class="cmd c1"><code><span class="prompt" aria-hidden="true">\$<\/span> npm install --save-exact @avarok\/vortex@0\.1\.1<\/code><button class="copy" type="button" data-copy="npm install --save-exact @avarok\/vortex@0\.1\.1" aria-label="Copy the npm install command" aria-describedby="copy-a">/);
   const packages = [...siteJson().packages, { registry: 'crates.io', name: 'vortex', url: 'https://crates.io/crates/vortex', version: '0.1.1' },
     { registry: 'pypi', name: 'vortex', url: 'https://pypi.org/project/vortex/', version: '0.1.1' }, { registry: 'docker', name: 'avarok/vortex', url: 'https://hub.docker.com/r/avarok/vortex', version: '0.1.1' }];
   const many = make({ ...siteJson(), packages });
-  assert.deepEqual(many.install.map((i) => i.command), ['npm i @avarok/vortex', 'cargo add vortex', 'pip install vortex', 'docker pull avarok/vortex']);
+  assert.deepEqual(many.install.map((i) => i.command), ['npm install --save-exact @avarok/vortex@0.1.1', 'cargo add vortex@=0.1.1', 'pip install vortex==0.1.1', 'docker pull avarok/vortex']);
   const tabs = h.install(many, 'b');
   assert.equal(tabs.match(/<input class="sr tab-i i\d" type="radio" name="reg-b"/g).length, 4);
   assert.match(tabs, /<input class="sr tab-i i1" type="radio" name="reg-b" id="reg-b-0" checked>/);
